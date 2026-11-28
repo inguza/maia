@@ -907,9 +907,10 @@ handle_send_command() {
     if [[ "$count" != true && -n "$outbox_content" && "$reasoning_context" == 'current_turn' ]]; then
 	# https://developers.openai.com/api/docs/guides/reasoning
         # A new user message starts a new reasoning context; keep reasoning only
-        # across iterations within this send's tool-call cycle.
+        # across iterations within this send's tool-call cycle. Hide prior
+        # non-retained reasoning from future LLM context.
         exclusive_json_modify "$history_file" \
-            'map(select(.role != "reasoning"))'
+            'map(if .role == "reasoning" and .retain != true then . + {hidden: true} else . end)'
     fi
 
     local allowed_iterations=$(get_setting tool_iteration_limit)
