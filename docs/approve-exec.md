@@ -22,9 +22,7 @@ Profile grant:
 A **profile grant** authorizes definitions whose profile names match
 `<profile-pattern>`. With an effect suffix, it authorizes definitions whose
 declared effect set is a subset of the grant's effect set. A definition with
-no declared effects is therefore allowed by any effect-suffixed grant. Without
-an effect suffix, the grant allows matching definitions regardless of their
-declared effects.
+no declared effects is therefore allowed by any effect-suffixed grant.
 
 Direct command approval:
 
@@ -34,10 +32,6 @@ Direct command approval:
 
 A **direct command approval** allows a command invocation without the extra
 steps to first defining and granting a profile.
-
-If a definition omits its effect, the profile has no declared effect. A bare
-profile grant allows that profile's declared effect, including no declared
-effect.
 
 Definitions, grants, and direct rules may be entered in either the Exec or
 Execdef approval tab. They are combined when MAIA determines which commands
@@ -162,8 +156,11 @@ allows profiles with no declared effects and profiles declaring `write`, but
 not profiles declaring `push`. Execution effects do not imply file-operation
 effects; file approvals use their own implications.
 
-A bare profile grant allows matching definitions regardless of their declared
-effects.
+A bare grant, whether it names one profile or uses a wildcard, allows only
+matching profiles with no declared effects. A profile that declares effects
+must be granted with an explicit effect suffix (for example `util-grep:write`
+or `*:write`). Effect-suffixed grants also allow matching profiles with no
+declared effects.
 
 ## Managing rules
 
@@ -177,8 +174,9 @@ effects.
   `exec-git.txt`. The suffix `def` has no special behavior: `--type exec-def`
   simply selects the ordinary `exec-def.txt` bundle.
 
-`maia approve list` lists defined profiles, their effects, and whether they
-are allowed. `maia approve refresh` rebuilds effective execution rules;
+`maia approve list` lists defined profiles with their effects and source file;
+a `*` marker identifies an allowed profile. `maia approve refresh` rebuilds
+effective execution rules;
 `maia approve verify` checks whether they are current.
 
 ## Definition bundles and scope resolution

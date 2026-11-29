@@ -64,12 +64,14 @@ run_change_cmd() {
 }
 
 run_approve_cmd "approve_echo" --type exec replace "core-echo"
+run_approve_cmd "approve_list_echo" list
 
 run_command_cmd "echo_x" echo x
 run_command_cmd "echo_d_x" echo '$(echo x)'
 run_command_cmd "else_x" anything xx
 
-run_approve_cmd "approve_echo" --type exec replace "*"
+run_approve_cmd "approve_all_no_write" --type exec replace "*"
+run_approve_cmd "approve_list_all_no_write" list
 # Does not work since it changes every single time
 #run_command_cmd "date" date
 run_command_cmd "date_s" date +somestring
@@ -93,6 +95,13 @@ echo "caad" >> "$XMAIA_HOME/file-to-see.txt"
 
 run_command_cmd "grep-n-a-b" grep -n -A 1 -B 1 "baab" *
 run_command_cmd "cat-dd-a" cat -- *
+
+run_approve_cmd "approve_all_write" --type exec replace "*:write"
+run_approve_cmd "approve_list_all_write" list
+run_approve_cmd "approve_util_sed" --type exec replace "util-sed:write"
+run_approve_cmd "approve_list_util_sed" list
+run_approve_cmd "approve_util_patch" --type exec replace "util-patch:write"
+run_approve_cmd "approve_list_util_patch" list
 
 # Cleanup
 cleanup_maia_home

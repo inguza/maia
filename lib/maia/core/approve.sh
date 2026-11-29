@@ -206,10 +206,11 @@ _approve_compile_exec_cache() {
                 grants_names+=("${BASH_REMATCH[1]}")
                 grants_effects+=("${BASH_REMATCH[2]}")
             elif [[ "$line" =~ ^[^[:space:]:]+$ ]]; then
-                # A bare profile grant permits the effect declared by the
-                # matching definition, without requiring an explicit suffix.
+                # Every bare grant, whether exact or wildcard, permits only
+                # profiles with no declared effects. Effects must be granted
+                # explicitly with an effect suffix.
                 grants_names+=("$line")
-                grants_effects+=("@declared")
+                grants_effects+=("@no-effects")
             fi
         done < "$source"
     done
@@ -255,8 +256,8 @@ _approve_compile_exec_cache() {
                 granted_effect="${grants_effects[grant_index]}"
                 if [[ "${definition_names[def_index]}" == $target ]]; then
                     local effect_allowed=false
-                    if [[ "$granted_effect" == "@declared" ]]; then
-                        effect_allowed=true
+                if [[ "$granted_effect" == "@no-effects" ]]; then
+                        [[ "${definition_effects[def_index]}" == none ]] && effect_allowed=true
                     elif approval_effect_allows exec "$granted_effect" "${definition_effects[def_index]}"; then
                         effect_allowed=true
                     fi
@@ -307,7 +308,7 @@ _approve_list_exec_definitions() {
     local scope="$1" format="${2:-text}" source line body spec name effect target granted_effect
     local def_index grant_index candidate is_profile_ref allowed rule output_key
     local tmp
-    local -a sources=() definition_sources=() definition_names=() definition_effects=() definition_rules=()
+    local -a sources=() definition_sources=() definition_names=() definition_effects=() definition_rules=() definition_files=()
     local -a grant_names=() grant_effects=() candidates=()
     local -A seen_definitions=() seen_output=()
     _approve_collect_exec_definition_sources "$scope" definition_sources
@@ -338,6 +339,7 @@ _approve_list_exec_definitions() {
                         definition_names+=("$name")
                         definition_effects+=("$effect")
                         definition_rules+=("${body}:exec")
+                        definition_files+=("$source")
                     fi
                 fi
             elif [[ "$line" == *:exec ]]; then
@@ -346,8 +348,9 @@ _approve_list_exec_definitions() {
                 grant_names+=("${BASH_REMATCH[1]}")
                 grant_effects+=("${BASH_REMATCH[2]}")
             elif [[ "$line" =~ ^[^[:space:]:]+$ ]]; then
+                # Bare grants do not implicitly authorize declared effects.
                 grant_names+=("$line")
-                grant_effects+=("@declared")
+                grant_effects+=("@no-effects")
             fi
         done < "$source"
     done
@@ -381,30 +384,38 @@ _approve_list_exec_definitions() {
             target="${grant_names[grant_index]}"
             granted_effect="${grant_effects[grant_index]}"
             if [[ "$name" == $target ]]; then
-                if [[ "$granted_effect" == @declared ]] || approval_effect_allows exec "$granted_effect" "$effect"; then
+                if [[ "$granted_effect" == @no-effects ]]; then
+                    [[ "$effect" == none ]] && allowed=true
+                elif approval_effect_allows exec "$granted_effect" "$effect"; then
                     allowed=true
-                    break
                 fi
+                [[ "$allowed" == true ]] && break
             fi
         done
-        output_key="$name|$effect|$rule"
+        source="${definition_files[def_index]}"
+        output_key="$name|$effect|$source"
         if [[ ! -v seen_output["$output_key"] ]]; then
             seen_output["$output_key"]=1
-            jq -cn --arg name "$name" --arg effect "$effect" --arg rule "$rule" --argjson allowed "$allowed" \
-                '{name:$name,effect:$effect,rule:$rule,allowed:$allowed}' >> "$tmp"
+            jq -cn --arg name "$name" --arg effect "$effect" --arg file "$source" --argjson allowed "$allowed" \
+                '{name:$name,effect:$effect,file:$file,allowed:$allowed}' >> "$tmp"
+        else
+            # Existing row may be not allowed while another rule for the same
+            # profile/file is allowed; merge status in the output phase below.
+            jq -cn --arg name "$name" --arg effect "$effect" --arg file "$source" --argjson allowed "$allowed" \
+                '{name:$name,effect:$effect,file:$file,allowed:$allowed}' >> "$tmp"
         fi
     done
 
     if [[ "$format" == json ]]; then
-        jq -s 'group_by([.name,.effect]) | map({name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),allowed:any(.[];.allowed)})' "$tmp"
+        jq -s 'group_by([.name,.effect,.file]) | map({name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),file:.[0].file,allowed:any(.[];.allowed)})' "$tmp"
     else
-        printf '%-24s %-16s %s\n' 'Command' 'Effect' 'Allowed'
-        printf '%s\n' '--------------------------------------------------------------'
+        printf '   %-32s %-16s (%s)\n' 'Name' 'Effects' 'File'
+        printf '%s\n' '------------------------------------------------------------------------------------'
         if [[ -s "$tmp" ]]; then
-            jq -s 'group_by([.name,.effect]) | .[] | {name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),allowed:any(.[];.allowed)}' "$tmp" |
-                jq -r '[.name,.effect,(if .allowed then "Yes" else "No" end)] | @tsv' |
-                while IFS=$'\t' read -r name effect allowed; do
-                    printf '%-24s %-16s %s\n' "$name" "$effect" "$allowed"
+            jq -s 'group_by([.name,.effect,.file]) | .[] | {name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),file:.[0].file,allowed:any(.[];.allowed)}' "$tmp" |
+                jq -r '[ (if .allowed then "* " else "  " end), .name, .effect, ("(" + .file + ")") ] | @tsv' |
+                while IFS=$'\t' read -r marker name effect file; do
+                    printf '%s %-32s %-16s %s\n' "$marker" "$name" "$effect" "$file"
                 done
         fi
     fi
