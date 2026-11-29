@@ -209,6 +209,7 @@ $routes = [
     '/api/tool/clear' => __DIR__ . '/api/tool/clear.php',
     '/api/tool/delete' => __DIR__ . '/api/tool/delete.php',
     '/api/approval/context' => __DIR__ . '/api/approval/context.php',
+    '/api/approval/refresh' => __DIR__ . '/api/approval/refresh.php',
     '/api/approval/append' => __DIR__ . '/api/approval/append.php',
     '/api/approval/disable' => __DIR__ . '/api/approval/disable.php',
     '/api/approval/change' => __DIR__ . '/api/approval/change.php',
