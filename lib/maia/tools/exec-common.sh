@@ -7,9 +7,10 @@
 # Commercial licensing is available separately.
 #
 
-# Match direct command/argv calls against :exec rules in exec-approval.txt.
-# Rules are parsed once per tool process. Variable-length slots must be last,
-# allowing a deterministic left-to-right match without trying alternate lengths.
+# Match command/argv calls against the compiled cache prepared by maia approve.
+# This runtime helper reads no source approval or definition files. The cache
+# contains concrete :exec rules; variable-length slots must be terminal for
+# deterministic matching.
 # Usage: exec_approval_is_allowed <command> [argument ...]
 # On success EXEC_APPROVED_ARGS contains normalized argv, including path expansion.
 
@@ -188,17 +189,22 @@ _exec_load_approval_rules() {
         return 0
     fi
 
-    local file rule
-    file="$(file_for_scope session exec-approval.txt)"
-    if [[ -n "$file" && -f "$file" ]]; then
+    # Execution only consumes the cache prepared by maia approve. It does not
+    # inspect source approval/definition files or compile grants.
+    local session_path cache_file rule
+    session_path="$(resolve_session_path)"
+    if [[ -z "$session_path" ]]; then
+        return 1
+    fi
+    cache_file="$session_path/exec-approval.rules"
+    if [[ -f "$cache_file" ]]; then
         while IFS= read -r rule || [[ -n "$rule" ]]; do
             rule="$(strip_cr "$rule")"
             if [[ -z "$rule" || "$rule" =~ ^[[:space:]]*# ]]; then
                 continue
             fi
-            # Non-exec entries (including future :define entries) are ignored.
             _exec_compile_rule "$rule" || true
-        done < "$file"
+        done < "$cache_file"
     fi
     _EXEC_APPROVAL_RULES_LOADED=true
 }

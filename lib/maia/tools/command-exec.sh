@@ -44,6 +44,7 @@ if exec_approval_is_allowed "$command_name" "${command_args[@]}"; then
     # Execute the exact argv returned by the approval matcher. No shell is
     # involved, and this approved path creates no proposal or change-log entry.
     "$command_name" "${EXEC_APPROVED_ARGS[@]}"
+    exit $?
 else
     approval_status=$?
     if ((approval_status != 1)); then

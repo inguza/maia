@@ -7,6 +7,8 @@
 # Commercial licensing is available separately.
 #
 
+. "$MAIA_CORE_LIB_DIR/approval-common.sh"
+
 approve_usage() {
     cat <<'EOF'
 USAGE
@@ -30,10 +32,19 @@ COMMANDS
 
   view
 
-  append|enable|allow <path-pattern>:<action> [...]
-      Add an approval entry.
-  
-  replace <path-pattern>:<action> [...]
+  append|enable|allow <entry> [...]
+      Add approval entries.
+
+  list [--json]
+      List defined command profiles, their concrete rules, and grant status.
+
+  refresh
+      Rebuild the effective execution approval cache.
+
+  verify
+      Verify the execution approval cache against the effective rules.
+
+  replace <entry> [...]
       Replace approval definition (same as clear and append)
 
   disable <string> [<string> [...]]
@@ -58,6 +69,302 @@ OPTIONS
   -h, --help       Show this help message and exit.
 EOF
     exit 0
+}
+
+# Compile effective execution definitions and grants into the cache consumed by
+# command-exec. This management-side code is deliberately not sourced by tools.
+_approve_compile_exec_cache() {
+    local mode="${1:-update}"
+    local definitions_file approval_file session_path cache_file fingerprint tmp
+    local source rule line body spec name effect target granted_effect def_index grant_index
+    local -a source_files=() definition_names=() definition_effects=() definition_rules=()
+    local -a grants_names=() grants_effects=() candidates=() direct_rules=()
+    local -A emitted=()
+
+    definitions_file="$(file_for_scope session exec-def.txt)"
+    approval_file="$(file_for_scope session exec-approval.txt)"
+    source_files=("$definitions_file" "$approval_file")
+    session_path="$(resolve_session_path)"
+    if [[ -z "$session_path" ]]; then
+        return 1
+    fi
+    cache_file="$session_path/exec-approval.rules"
+
+    fingerprint="$({
+        printf '%s\n' 'exec-approval-cache-v1'
+        for source in "${source_files[@]}"; do
+            printf 'SOURCE:%s\n' "$source"
+            if [[ -n "$source" && -f "$source" ]]; then
+                cat -- "$source"
+            fi
+            printf '\nEND-SOURCE\n'
+        done
+    } | sha256sum)"
+    fingerprint="${fingerprint%% *}"
+    if [[ "$mode" == update && -f "$cache_file" ]] && IFS= read -r line < "$cache_file" && [[ "$line" == "# source-hash: $fingerprint" ]]; then
+        return 0
+    fi
+    if [[ "$mode" != update && "$mode" != refresh && "$mode" != verify ]]; then
+        return 2
+    fi
+
+    # Refresh rebuilds even when inputs have the same hash. Verify generates a
+    # temporary expected cache and compares it without changing the live cache.
+    if [[ "$mode" != verify ]]; then
+        rm -f -- "$cache_file"
+    fi
+
+    # Collect definitions and grants from both source files before resolving,
+    # so their order and which of the two files they occupy do not matter.
+    for source in "${source_files[@]}"; do
+        if [[ -z "$source" || ! -f "$source" ]]; then
+            continue
+        fi
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            if [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]]; then
+                continue
+            fi
+            if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
+                body="${BASH_REMATCH[1]}"
+                spec="${BASH_REMATCH[2]}"
+                name="${spec%%:*}"
+                if [[ "$spec" == *:* ]]; then
+                    effect="${spec#*:}"
+                else
+                    # :define names a profile; :exec is the compiled rule
+                    # action, not an effect. Unannotated profiles have no
+                    # declared effect and are granted by bare profile name.
+                    effect=none
+                fi
+                if [[ -n "$body" && -n "$name" && -n "$effect" ]]; then
+                    definition_names+=("$name")
+                    definition_effects+=("$effect")
+                    definition_rules+=("${body}:exec")
+                fi
+            elif [[ "$line" == *:exec ]]; then
+                candidates+=("${line%:exec}")
+            elif [[ "$line" =~ ^([^[:space:]:]+):([^[:space:]]+)$ ]]; then
+                grants_names+=("${BASH_REMATCH[1]}")
+                grants_effects+=("${BASH_REMATCH[2]}")
+            elif [[ "$line" =~ ^[^[:space:]:]+$ ]]; then
+                # A bare profile grant permits the effect declared by the
+                # matching definition, without requiring an explicit suffix.
+                grants_names+=("$line")
+                grants_effects+=("@declared")
+            fi
+        done < "$source"
+    done
+
+    # Named :exec entries and *:exec are grants when they refer to profiles;
+    # otherwise concrete :exec rules pass through unchanged.
+    for body in "${candidates[@]}"; do
+        target="$body"
+        local is_profile_ref=false
+        # An exact name is a profile grant only when that profile exists.
+        # Wildcard profile patterns are always grants: an unmatched pattern
+        # must not become a direct command rule by accident.
+        if [[ "$target" == *'*'* || "$target" == *'?'* || "$target" == *'['* ]]; then
+            is_profile_ref=true
+        else
+            for ((def_index=0; def_index<${#definition_names[@]}; def_index++)); do
+                if [[ "${definition_names[def_index]}" == "$target" ]]; then
+                    is_profile_ref=true
+                    break
+                fi
+            done
+        fi
+        if [[ "$is_profile_ref" == true ]]; then
+            grants_names+=("$target")
+            grants_effects+=(exec)
+        else
+            direct_rules+=("${body}:exec")
+        fi
+    done
+
+    tmp="$(mktemp "$session_path/.exec-approval.XXXXXX")" || return 1
+    {
+        printf '# source-hash: %s\n' "$fingerprint"
+        for rule in "${direct_rules[@]}"; do
+            if [[ ! -v emitted["$rule"] ]]; then
+                printf '%s\n' "$rule"
+                emitted["$rule"]=1
+            fi
+        done
+        for ((def_index=0; def_index<${#definition_names[@]}; def_index++)); do
+            for ((grant_index=0; grant_index<${#grants_names[@]}; grant_index++)); do
+                target="${grants_names[grant_index]}"
+                granted_effect="${grants_effects[grant_index]}"
+                if [[ "${definition_names[def_index]}" == $target ]]; then
+                    local effect_allowed=false
+                    if [[ "$granted_effect" == "@declared" ]]; then
+                        effect_allowed=true
+                    elif approval_effect_allows exec "$granted_effect" "${definition_effects[def_index]}"; then
+                        effect_allowed=true
+                    fi
+                    if [[ "$effect_allowed" == true ]]; then
+                        rule="${definition_rules[def_index]}"
+                        if [[ ! -v emitted["$rule"] ]]; then
+                            printf '%s\n' "$rule"
+                            emitted["$rule"]=1
+                        fi
+                        break
+                    fi
+                fi
+            done
+        done
+    } > "$tmp" || { rm -f -- "$tmp"; return 1; }
+    if ! chmod 600 "$tmp"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if [[ "$mode" == verify ]]; then
+        if [[ -f "$cache_file" ]] && cmp -s -- "$tmp" "$cache_file"; then
+            rm -f -- "$tmp"
+            notice "Execution approval cache is up to date."
+            return 0
+        fi
+        warn "Execution approval cache is out of date. Run 'maia approve --type exec refresh'."
+        if [[ -f "$cache_file" ]]; then
+            diff -u -- "$cache_file" "$tmp" || true
+        else
+            printf 'Execution approval cache is missing: %s\n' "$cache_file"
+        fi
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! mv -f -- "$tmp" "$cache_file"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if [[ "$mode" == refresh ]]; then
+        notice "Refreshed execution approval cache."
+    fi
+}
+
+# List command profiles from both effective execution files and show whether
+# their declared effects are granted. Definitions and grants are independent
+# of the --type edit target.
+_approve_list_exec_definitions() {
+    local scope="$1" format="${2:-text}" source line body spec name effect target granted_effect
+    local def_index grant_index candidate is_profile_ref allowed rule output_key
+    local tmp
+    local -a sources=() definition_names=() definition_effects=() definition_rules=()
+    local -a grant_names=() grant_effects=() candidates=()
+    local -A seen_definitions=() seen_output=()
+    sources+=("$(file_for_scope "$scope" exec-def.txt)")
+    sources+=("$(file_for_scope "$scope" exec-approval.txt)")
+    tmp="$(mktemp)" || die "Unable to create temporary file."
+
+    for source in "${sources[@]}"; do
+        if [[ -z "$source" || ! -f "$source" ]]; then
+            continue
+        fi
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            if [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]]; then
+                continue
+            fi
+            if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
+                body="${BASH_REMATCH[1]}"
+                spec="${BASH_REMATCH[2]}"
+                name="${spec%%:*}"
+                effect=none
+                if [[ "$spec" == *:* ]]; then
+                    effect="${spec#*:}"
+                fi
+                if [[ -n "$body" && -n "$name" && -n "$effect" ]]; then
+                    output_key="$name|$effect|$body"
+                    if [[ ! -v seen_definitions["$output_key"] ]]; then
+                        seen_definitions["$output_key"]=1
+                        definition_names+=("$name")
+                        definition_effects+=("$effect")
+                        definition_rules+=("${body}:exec")
+                    fi
+                fi
+            elif [[ "$line" == *:exec ]]; then
+                candidates+=("${line%:exec}")
+            elif [[ "$line" =~ ^([^[:space:]:]+):([^[:space:]]+)$ ]]; then
+                grant_names+=("${BASH_REMATCH[1]}")
+                grant_effects+=("${BASH_REMATCH[2]}")
+            elif [[ "$line" =~ ^[^[:space:]:]+$ ]]; then
+                grant_names+=("$line")
+                grant_effects+=("@declared")
+            fi
+        done < "$source"
+    done
+
+    # Named profile :exec entries are grants; concrete command :exec rules are
+    # execution rules, not profile definitions, so they are not shown here.
+    for candidate in "${candidates[@]}"; do
+        is_profile_ref=false
+        if [[ "$candidate" == *'*'* || "$candidate" == *'?'* || "$candidate" == *'['* ]]; then
+            is_profile_ref=true
+        else
+            for name in "${definition_names[@]}"; do
+                if [[ "$name" == "$candidate" ]]; then
+                    is_profile_ref=true
+                    break
+                fi
+            done
+        fi
+        if [[ "$is_profile_ref" == true ]]; then
+            grant_names+=("$candidate")
+            grant_effects+=(exec)
+        fi
+    done
+
+    for ((def_index=0; def_index<${#definition_names[@]}; def_index++)); do
+        name="${definition_names[def_index]}"
+        effect="${definition_effects[def_index]}"
+        rule="${definition_rules[def_index]}"
+        allowed=false
+        for ((grant_index=0; grant_index<${#grant_names[@]}; grant_index++)); do
+            target="${grant_names[grant_index]}"
+            granted_effect="${grant_effects[grant_index]}"
+            if [[ "$name" == $target ]]; then
+                if [[ "$granted_effect" == @declared ]] || approval_effect_allows exec "$granted_effect" "$effect"; then
+                    allowed=true
+                    break
+                fi
+            fi
+        done
+        output_key="$name|$effect|$rule"
+        if [[ ! -v seen_output["$output_key"] ]]; then
+            seen_output["$output_key"]=1
+            jq -cn --arg name "$name" --arg effect "$effect" --arg rule "$rule" --argjson allowed "$allowed" \
+                '{name:$name,effect:$effect,rule:$rule,allowed:$allowed}' >> "$tmp"
+        fi
+    done
+
+    if [[ "$format" == json ]]; then
+        jq -s 'group_by([.name,.effect]) | map({name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),allowed:any(.[];.allowed)})' "$tmp"
+    else
+        printf '%-24s %-16s %s\n' 'Command' 'Effect' 'Allowed'
+        printf '%s\n' '--------------------------------------------------------------'
+        if [[ -s "$tmp" ]]; then
+            jq -s 'group_by([.name,.effect]) | .[] | {name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),allowed:any(.[];.allowed)}' "$tmp" |
+                jq -r '[.name,.effect,(if .allowed then "Yes" else "No" end)] | @tsv' |
+                while IFS=$'\t' read -r name effect allowed; do
+                    printf '%-24s %-16s %s\n' "$name" "$effect" "$allowed"
+                done
+        fi
+    fi
+    rm -f -- "$tmp"
+}
+
+_approve_determine_exec_scope() {
+    local candidate_scope
+    for candidate_scope in "${SCOPE_ORDER[@]}"; do
+        if [[ "$candidate_scope" == default ]]; then
+            break
+        fi
+        if [[ -f "${SCOPE_DIR[$candidate_scope]}/exec-def.txt" || -f "${SCOPE_DIR[$candidate_scope]}/exec-approval.txt" ]]; then
+            printf '%s\n' "$candidate_scope"
+            return 0
+        fi
+    done
+    printf 'default\n'
 }
 
 handle_approve_command() {
@@ -103,8 +410,12 @@ handle_approve_command() {
 
     local subcmd="${1:-view}"
     shift || true
+    local exec_cache_mode=update
 
-    determine_implicit_scope "$prompt_type"
+    determine_implicit_scope "${approval_filename%.txt}"
+    if [[ "$subcmd" == list ]]; then
+        implicit_scope="$(_approve_determine_exec_scope)"
+    fi
     if [[ "$scopearg" == "yes" && -z "$scope" ]]; then
         printf '%s\n' "$implicit_scope"
         return
@@ -112,14 +423,21 @@ handle_approve_command() {
 
     # Special default scope handling
     if [[ -z "$scope" ]]; then
-	case "$subcmd" in
-	    list)
-		scope="$implicit_scope"
-		;;
-	    *)
-		:
-		;;
-	esac
+        case "$subcmd" in
+            list)
+                if [[ "$implicit_scope" == default ]]; then
+                    scope=session
+                else
+                    scope="$implicit_scope"
+                fi
+                ;;
+            refresh|verify)
+                scope=session
+                ;;
+            *)
+                :
+                ;;
+        esac
     fi
 
     if [[ -z "$scope" ]]; then
@@ -127,7 +445,10 @@ handle_approve_command() {
     fi
 
     validate_scope "$scope"
-    [[ "$scope" != "default" ]] || die "The default scope cannot store approval rules."
+    case "$subcmd" in
+        view|list|refresh|verify) ;;
+        *) [[ "$scope" != default ]] || die "The default scope cannot store approval rules." ;;
+    esac
     load_settings "$scope"
 
     local filepath="${SCOPE_DIR[$scope]}/${approval_filename}"
@@ -174,6 +495,30 @@ handle_approve_command() {
     esac
 
     case "$subcmd" in
+        list)
+            local list_format=text
+            if [[ "${1:-}" == --json ]]; then
+                list_format=json
+                shift
+            fi
+            if (($# > 0)); then
+                die "Usage: maia approve [--scope <scope>] list [--json]"
+            fi
+            _approve_list_exec_definitions "$scope" "$list_format"
+            exec_cache_mode=""
+            ;;
+        refresh)
+            if [[ "$approval_type" == file ]]; then
+                die "The refresh command is available only for exec and exec-def types."
+            fi
+            exec_cache_mode=refresh
+            ;;
+        verify)
+            if [[ "$approval_type" == file ]]; then
+                die "The verify command is available only for exec and exec-def types."
+            fi
+            exec_cache_mode=verify
+            ;;
         view|"")
             local effective_file
             effective_file="$(file_for_scope "$scope" "$approval_filename")"
@@ -207,4 +552,8 @@ handle_approve_command() {
             die "Unknown approve subcommand: $subcmd"
             ;;
     esac
+
+    if [[ ( "$approval_type" == exec || "$approval_type" == exec-def ) && -n "$exec_cache_mode" ]]; then
+        _approve_compile_exec_cache "$exec_cache_mode" || die "Unable to compile execution approval rules."
+    fi
 }

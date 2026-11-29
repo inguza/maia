@@ -21,7 +21,7 @@ $rulesResult = approval_api_run(['approve', '--type', $type, '--scope', $targetS
 if ($rulesResult['status'] !== 0) {
     approval_api_error(502, trim($rulesResult['error']) ?: trim($rulesResult['output']) ?: 'Unable to read approval rules.');
 }
-$scopeResult = approval_api_run(['approve', '--scope']);
+$scopeResult = approval_api_run(['approve', '--type', $type, '--scope']);
 if ($scopeResult['status'] !== 0) {
     approval_api_error(502, trim($scopeResult['error']) ?: trim($scopeResult['output']) ?: 'Unable to determine the approval scope.');
 }
@@ -33,4 +33,16 @@ foreach (preg_split('/\R/', $rulesResult['output']) as $line) {
     }
 }
 $scope = trim($scopeResult['output']) ?: 'default';
-echo json_encode(['ok' => true, 'scope' => $scope, 'targetScope' => $targetScope, 'rules' => array_values(array_unique($rules))], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+$commands = [];
+if ($type === 'exec') {
+    $commandsResult = approval_api_run(['approve', '--scope', $targetScope, 'list', '--json']);
+    if ($commandsResult['status'] !== 0) {
+        approval_api_error(502, trim($commandsResult['error']) ?: trim($commandsResult['output']) ?: 'Unable to list executable command profiles.');
+    }
+    $decodedCommands = json_decode($commandsResult['output'], true);
+    if (!is_array($decodedCommands)) {
+        approval_api_error(502, 'The command profile list returned invalid JSON.');
+    }
+    $commands = $decodedCommands;
+}
+echo json_encode(['ok' => true, 'scope' => $scope, 'targetScope' => $targetScope, 'rules' => array_values(array_unique($rules)), 'commands' => $commands], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";

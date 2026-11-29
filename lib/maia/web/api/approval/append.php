@@ -10,4 +10,4 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/common.php';
 approval_api_require_post();
-approval_api_execute(approval_api_scope(), 'append', approval_api_rule());
+approval_api_execute_rules(approval_api_scope(), 'append', approval_api_rules());

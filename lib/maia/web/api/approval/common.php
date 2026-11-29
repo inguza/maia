@@ -80,6 +80,24 @@ function approval_api_rule(): string
     return approval_api_validate_rule(trim((string) (file_get_contents('php://input') ?: '')), approval_api_type());
 }
 
+/** @return list<string> */
+function approval_api_rules(): array
+{
+    $body = (string) (file_get_contents('php://input') ?: '');
+    $rules = [];
+    foreach (preg_split('/\\r?\\n/', $body) as $line) {
+        $line = trim($line);
+        if ($line === '') {
+            continue;
+        }
+        $rules[] = approval_api_validate_rule($line, approval_api_type());
+    }
+    if ($rules === []) {
+        approval_api_error(400, 'Enter at least one non-empty approval entry.');
+    }
+    return $rules;
+}
+
 function approval_api_require_post(): void
 {
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
@@ -94,6 +112,19 @@ function approval_api_execute(string $scope, string $command, ?string $rule = nu
     if ($rule !== null) {
         $arguments[] = $rule;
     }
+    approval_api_execute_arguments($arguments);
+}
+
+/** @param list<string> $rules */
+function approval_api_execute_rules(string $scope, string $command, array $rules, ?string $type = null): void
+{
+    $arguments = ['approve', '--type', $type ?? approval_api_type(), '--scope', $scope, $command, ...$rules];
+    approval_api_execute_arguments($arguments);
+}
+
+/** @param list<string> $arguments */
+function approval_api_execute_arguments(array $arguments): void
+{
     $result = approval_api_run($arguments);
     if ($result['status'] !== 0) {
         approval_api_error(502, trim($result['error']) ?: trim($result['output']) ?: 'Approval operation failed.');

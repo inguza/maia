@@ -19,7 +19,7 @@
 <p id="approvals-scope" class="muted">Approval scope</p>
 <div class="inline-form">
     <label class="visually-hidden" for="approval-rule">Add approval rule</label>
-    <input id="approval-rule" type="text" autocomplete="off" placeholder="Rule, e.g. logs/*:append">
+    <textarea id="approval-rule" rows="1" autocomplete="off" placeholder="One rule per line, e.g. logs/*:append"></textarea>
     <button id="approval-rule-add" type="button">Add</button>
 </div>
 <div class="panel-actions">
@@ -29,4 +29,14 @@
 </div>
 <p id="approvals-status" class="status" role="status" aria-live="polite"></p>
 <ul id="approval-rule-list" class="item-list" aria-label="Approval rules"></ul>
+<details id="approval-commands" class="available-resource-details" hidden>
+    <summary>Available commands</summary>
+    <ul id="approval-command-list" class="available-list available-resources-list" aria-label="Available command profiles">
+        <li class="available-resource-heading">
+            <span class="available-resource-name">Command</span>
+            <span>Effect</span>
+            <span>Allowed</span>
+        </li>
+    </ul>
+</details>
 </section>

@@ -6,6 +6,8 @@
 # Commercial licensing is available separately.
 #
 
+. "$MAIA_CORE_LIB_DIR/approval-common.sh"
+
 find_unique_filename() {
     local n=1
     local prefix="$1"
@@ -189,14 +191,9 @@ approval_is_allowed() {
             [[ "$rule" == *:* ]] || continue
             pattern="${rule%:*}"
             rule_action="${rule##*:}"
-	    # <action>:<approved-by>
-            case "$action:$rule_action" in
-                append:append|append:change|append:write|create:create|create:write|change:change|change:write|delete:delete|move-source:delete|move-source:write|move-target:create|move-target:write)
-                    ;;
-                *)
-                    continue
-                    ;;
-            esac
+            if ! approval_effect_allows file "$rule_action" "$action"; then
+                continue
+            fi
             if [[ "$path" == $pattern ]]; then
                 path_allowed=true
                 break
