@@ -13,7 +13,6 @@
 <div class="approvals-tabs" role="tablist" aria-label="Approval types">
     <button id="approval-file-tab" class="approvals-tab" type="button" role="tab" aria-selected="true" aria-controls="approval-content" tabindex="0">File</button>
     <button id="approval-exec-tab" class="approvals-tab" type="button" role="tab" aria-selected="false" aria-controls="approval-content" tabindex="-1">Exec</button>
-    <button id="approval-exec-def-tab" class="approvals-tab" type="button" role="tab" aria-selected="false" aria-controls="approval-content" tabindex="-1">Execdef</button>
 </div>
 <section id="approval-content" role="tabpanel" aria-labelledby="approval-file-tab" tabindex="0">
 <p id="approvals-scope" class="muted">Approval scope</p>
