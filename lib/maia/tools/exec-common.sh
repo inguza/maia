@@ -18,7 +18,7 @@ _EXEC_APPROVAL_RULES_LOADED=false
 _EXEC_SECTION_SIGN=$'\u00a7'
 declare -a _EXEC_RULE_COMMANDS=() _EXEC_RULE_COUNTS=()
 declare -A _EXEC_RULE_TYPES=() _EXEC_RULE_VALUES=() _EXEC_RULE_GROUP_COUNTS=() _EXEC_RULE_GROUP_ITEMS=()
-declare -A _EXEC_RULE_ENSURE_COUNTS=() _EXEC_RULE_ENSURE_ITEMS=()
+declare -A _EXEC_RULE_ENSURE_COUNTS=() _EXEC_RULE_ENSURE_ITEMS=() _EXEC_RULE_GROUP_VALUE_PATTERNS=()
 declare -a _EXEC_MATCHED_ARGS=() _EXEC_MATCHED_PATH_FLAGS=() _EXEC_EXPANDED_PATHS=()
 declare -a EXEC_APPROVED_ARGS=()
 
@@ -60,12 +60,13 @@ _exec_valid_pattern() {
 }
 
 _exec_option_group_parse() {
-    local input="$1" optional_name="$2" ensure_name="$3"
-    local -n optional_ref="$optional_name" ensure_ref="$ensure_name"
-    local index=0 length=${#input} start char content item
+    local input="$1" optional_name="$2" ensure_name="$3" value_name="$4"
+    local -n optional_ref="$optional_name" ensure_ref="$ensure_name" value_ref="$value_name"
+    local index=0 length=${#input} start char content item last_optional_index=-1
     local -a directive_items=()
     optional_ref=()
     ensure_ref=()
+    value_ref=()
 
     while (( index < length )); do
         char="${input:index:1}"
@@ -105,8 +106,22 @@ _exec_option_group_parse() {
         done
         item="${input:start:index-start}"
         [[ -n "$item" ]] || return 1
-        optional_ref+=("$item")
+        if [[ "$item" == -* || "$item" == '!'* ]]; then
+            optional_ref+=("$item")
+            value_ref+=("")
+            last_optional_index=$((${#optional_ref[@]} - 1))
+        else
+            # A non-option pattern immediately after an option binds as that
+            # option's required value pattern; it is not a free-standing item.
+            (( last_optional_index >= 0 )) || return 1
+            [[ "${optional_ref[last_optional_index]}" == -* && "${optional_ref[last_optional_index]}" != '--' ]] || return 1
+            [[ -z "${value_ref[last_optional_index]}" ]] || return 1
+            _exec_valid_pattern "$item" || return 1
+            value_ref[last_optional_index]="$item"
+            last_optional_index=-1
+        fi
     done
+    return 0
 }
 
 _exec_option_supplies_literal() {
@@ -123,7 +138,7 @@ _exec_option_supplies_literal() {
 _exec_compile_rule() {
     local rule="$1" body raw token close="" collecting=""
     local index item item_index key rule_index ensure_index
-    local -a raw_tokens=() tokens=() token_types=() token_values=() group_items=() ensure_items=()
+    local -a raw_tokens=() tokens=() token_types=() token_values=() group_items=() ensure_items=() group_value_patterns=()
 
     if [[ "$rule" != *:exec ]]; then
         return 1
@@ -175,8 +190,8 @@ _exec_compile_rule() {
         if [[ "$token" == \[*\] ]]; then
             token_types+=(group)
             token_values+=("")
-            group_items=() ensure_items=()
-            if ! _exec_option_group_parse "${token:1:${#token}-2}" group_items ensure_items; then
+            group_items=() ensure_items=() group_value_patterns=()
+            if ! _exec_option_group_parse "${token:1:${#token}-2}" group_items ensure_items group_value_patterns; then
                 return 1
             fi
             for item in "${group_items[@]}"; do
@@ -237,13 +252,16 @@ _exec_compile_rule() {
         _EXEC_RULE_TYPES["$key"]="${token_types[index]}"
         _EXEC_RULE_VALUES["$key"]="${token_values[index]}"
         if [[ "${token_types[index]}" == group ]]; then
-            group_items=() ensure_items=()
-            if ! _exec_option_group_parse "${tokens[index+1]:1:${#tokens[index+1]}-2}" group_items ensure_items; then
+            group_items=() ensure_items=() group_value_patterns=()
+            if ! _exec_option_group_parse "${tokens[index+1]:1:${#tokens[index+1]}-2}" group_items ensure_items group_value_patterns; then
                 return 1
             fi
             _EXEC_RULE_GROUP_COUNTS["$key"]="${#group_items[@]}"
             for ((item_index=0; item_index<${#group_items[@]}; item_index++)); do
                 _EXEC_RULE_GROUP_ITEMS["$key,$item_index"]="${group_items[item_index]}"
+                if [[ -n "${group_value_patterns[item_index]:-}" ]]; then
+                    _EXEC_RULE_GROUP_VALUE_PATTERNS["$key,$item_index"]="${group_value_patterns[item_index]}"
+                fi
             done
             _EXEC_RULE_ENSURE_COUNTS["$key"]="${#ensure_items[@]}"
             for ((item_index=0; item_index<${#ensure_items[@]}; item_index++)); do
@@ -318,10 +336,12 @@ _exec_option_denied() {
 }
 
 _exec_option_allowed() {
-    local rule_index="$1" token_index="$2" value="$3" key count item i j char found status ensure_count
+    local rule_index="$1" token_index="$2" value="$3" next_value="${4:-}" next_present="${5:-false}"
+    local key count item i j char found status ensure_count value_pattern
     key="$rule_index,$token_index"
     count="${_EXEC_RULE_GROUP_COUNTS[$key]:-0}"
     ensure_count="${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}"
+    _EXEC_OPTION_VALUE_PATTERN=""
 
     for ((i=0; i<count; i++)); do
         item="${_EXEC_RULE_GROUP_ITEMS[$key,$i]}"
@@ -329,6 +349,16 @@ _exec_option_allowed() {
             continue
         fi
         if _exec_match_pattern "$item" "$value"; then
+            value_pattern="${_EXEC_RULE_GROUP_VALUE_PATTERNS[$key,$i]:-}"
+            if [[ -n "$value_pattern" ]]; then
+                [[ "$next_present" == true ]] || return 1
+                if ! _exec_match_pattern "$value_pattern" "$next_value"; then
+                    status=$?
+                    (( status == 2 )) && return 2
+                    return 1
+                fi
+                _EXEC_OPTION_VALUE_PATTERN="$value_pattern"
+            fi
             return 0
         else
             status=$?
@@ -355,6 +385,9 @@ _exec_option_allowed() {
         for ((j=0; j<count; j++)); do
             item="${_EXEC_RULE_GROUP_ITEMS[$key,$j]}"
             if [[ "$item" == "$char" ]]; then
+                # Options with a separate required value must be supplied as
+                # their own argv element, not embedded in a short-option cluster.
+                [[ -z "${_EXEC_RULE_GROUP_VALUE_PATTERNS[$key,$j]:-}" ]] || return 1
                 found=true
                 break
             fi
@@ -387,7 +420,7 @@ _exec_is_option_like() {
 # slots are terminal, so no count search or backtracking is required.
 _exec_rule_matches() {
     local rule_index="$1" command="$2" arg_index=0 token_index key type value count i status
-    local dash_mode=false item option_count ensure_count ensure_index ensure_seen
+    local dash_mode=false item option_count ensure_count ensure_index ensure_seen next_value next_present option_value_pattern
     shift 2
     local -a call_args=("$@") output_args=() output_paths=()
     local -A seen_ensures=()
@@ -427,7 +460,14 @@ _exec_rule_matches() {
                             return 2
                         fi
                     fi
-                    if _exec_option_allowed "$rule_index" "$token_index" "$value"; then
+                    next_value=""
+                    next_present=false
+                    if (( arg_index + 1 < ${#call_args[@]} )); then
+                        next_value="${call_args[arg_index+1]}"
+                        next_present=true
+                    fi
+                    if _exec_option_allowed "$rule_index" "$token_index" "$value" "$next_value" "$next_present"; then
+                        option_value_pattern="$_EXEC_OPTION_VALUE_PATTERN"
                         output_args+=("$value")
                         output_paths+=(false)
                         ensure_count="${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}"
@@ -438,6 +478,11 @@ _exec_rule_matches() {
                             fi
                         done
                         arg_index=$((arg_index + 1))
+                        if [[ -n "$option_value_pattern" ]]; then
+                            output_args+=("${call_args[arg_index]}")
+                            output_paths+=(false)
+                            arg_index=$((arg_index + 1))
+                        fi
                         if [[ "$value" == '--' ]]; then
                             dash_mode=true
                         fi

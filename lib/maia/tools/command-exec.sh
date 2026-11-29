@@ -36,7 +36,8 @@ ws_path="$(resolve_workspace_path)"
 if [[ -z "$ws_path" ]]; then
     die "No workspace defined."
 fi
-if ! cd "$ws_path"; then
+ws_root="$(resolve_workspace_root)"
+if ! cd "$ws_root"; then
     die "Cannot change to workspace root."
 fi
 

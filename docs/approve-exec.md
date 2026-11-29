@@ -60,7 +60,20 @@ Rule elements are matched in the order written:
 ```
 
 An option group accepts zero or more listed options, in any order, at
-that position in the rule.
+that position in the rule. An option that requires a value can be followed by
+a non-option argument pattern; the option and its value are matched and
+consumed together wherever the pair occurs in the group. For example:
+
+```text
+grep [-R {-E} -F -G -i -v -w -x -c -s -n -a -I -A /[0-9]+/ -B /[0-9]+/ --] §1 %*
+```
+
+This allows `-A 20` and `-B 3` among the other options, in any order, while
+requiring each value to match the numeric pattern. The value pattern is not a
+free-standing option-group entry: it must immediately follow the option it
+belongs to in the rule, and the caller must provide the value as the next argv
+element. A value-taking option such as `-A` must be supplied as its own argv
+element; clusters such as `-RA` or `-A20` are not accepted for it.
 
 A standalone brace group silently injects its whitespace-separated literal
 strings at that position without checking whether the caller also supplied
