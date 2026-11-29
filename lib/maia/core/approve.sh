@@ -17,8 +17,8 @@ USAGE
   maia approve --scope
       Show the effective scope for the selected rule type.
 
-Manage file approvals (default), execution approvals, or executable rule
-definitions. Each type is stored independently in the selected scope.
+Manage file approvals (default), execution approvals, or execution-definition
+bundles. Each type is stored independently in the selected scope.
 
 Possible actions to approve:
  - append - Append data to a file
@@ -39,11 +39,11 @@ COMMANDS
       List defined command profiles, their concrete rules, and grant status.
 
   refresh
-      Rebuild effective execution approvals from both exec rule sets.
+      Rebuild effective execution approvals from all definition bundles and grants.
       This operation is cross-type; --type is not required.
 
   verify
-      Verify effective execution approvals against both exec rule sets.
+      Verify effective execution approvals against all definition bundles and grants.
       This operation is cross-type; --type is not required.
 
   replace <entry> [...]
@@ -67,25 +67,81 @@ Example:
 OPTIONS
 
   --scope <scope>  Use session, profile, workspace, home, user, or system.
-  --type <type>    Select file (default), exec, or exec-def rules.
+  --type <type>    Select file (default), exec (alias: exec-approval), or an exec-<name> bundle.
   -h, --help       Show this help message and exit.
 EOF
     exit 0
+}
+
+# Collect the effective definition bundles for a scope. Plugin definitions are
+# lowest priority, followed by scoped files from default-to-specific precedence.
+# Each basename is selected independently, so adding exec-local.txt does not
+# hide exec-gnu.txt; a scope-local exec-gnu.txt replaces only that bundle.
+# Plugin roots use the standard <plugin>/exec/ directory convention.
+_approve_collect_exec_definition_sources() {
+    local target_scope="$1"
+    local -n _destination="$2"
+    local plugin_paths dir file name candidate_scope
+    local scope_index
+    local LC_ALL=C
+    local -a plugin_dirs=() scope_dirs=() names=()
+    local -A selected=()
+
+    plugin_paths="$(resolve_plugin_paths exec)"
+    IFS=: read -r -a plugin_dirs <<< "$plugin_paths"
+    for dir in "${plugin_dirs[@]}"; do
+        [[ -n "$dir" ]] || continue
+        for file in "$dir"/exec-*.txt; do
+            [[ -f "$file" ]] || continue
+            name="$(basename -- "$file")"
+            [[ "$name" == exec-approval.txt ]] && continue
+            if [[ ! -v selected["$name"] ]]; then
+                names+=("$name")
+            fi
+            selected["$name"]="$file"
+        done
+    done
+
+    if [[ "$target_scope" != default ]]; then
+        for ((scope_index=${#SCOPE_ORDER[@]}-1; scope_index>=0; scope_index--)); do
+            candidate_scope="${SCOPE_ORDER[scope_index]}"
+            [[ "$candidate_scope" == default ]] && continue
+            IFS=: read -r -a scope_dirs <<< "${SCOPE_DIRS[$candidate_scope]:-}"
+            for dir in "${scope_dirs[@]}"; do
+                [[ -n "$dir" ]] || continue
+                for file in "$dir"/exec-*.txt; do
+                    [[ -f "$file" ]] || continue
+                    name="$(basename -- "$file")"
+                    [[ "$name" == exec-approval.txt ]] && continue
+                    if [[ ! -v selected["$name"] ]]; then
+                        names+=("$name")
+                    fi
+                    selected["$name"]="$file"
+                done
+            done
+            [[ "$candidate_scope" == "$target_scope" ]] && break
+        done
+    fi
+
+    _destination=()
+    for name in "${names[@]}"; do
+        _destination+=("${selected[$name]}")
+    done
 }
 
 # Compile effective execution definitions and grants into the cache consumed by
 # command-exec. This management-side code is deliberately not sourced by tools.
 _approve_compile_exec_cache() {
     local mode="${1:-update}"
-    local definitions_file approval_file session_path cache_file fingerprint tmp
+    local approval_file session_path cache_file fingerprint tmp
     local source rule line body spec name effect target granted_effect def_index grant_index
-    local -a source_files=() definition_names=() definition_effects=() definition_rules=()
+    local -a source_files=() definition_sources=() definition_names=() definition_effects=() definition_rules=()
     local -a grants_names=() grants_effects=() candidates=() direct_rules=()
     local -A emitted=()
 
-    definitions_file="$(file_for_scope session exec-def.txt)"
+    _approve_collect_exec_definition_sources session definition_sources
     approval_file="$(file_for_scope session exec-approval.txt)"
-    source_files=("$definitions_file" "$approval_file")
+    source_files=("${definition_sources[@]}" "$approval_file")
     session_path="$(resolve_session_path)"
     if [[ -z "$session_path" ]]; then
         return 1
@@ -116,8 +172,8 @@ _approve_compile_exec_cache() {
         rm -f -- "$cache_file"
     fi
 
-    # Collect definitions and grants from both source files before resolving,
-    # so their order and which of the two files they occupy do not matter.
+    # Collect definitions and grants from every effective definition bundle and
+    # the effective grant/direct-rule file before resolving any references.
     for source in "${source_files[@]}"; do
         if [[ -z "$source" || ! -f "$source" ]]; then
             continue
@@ -251,11 +307,11 @@ _approve_list_exec_definitions() {
     local scope="$1" format="${2:-text}" source line body spec name effect target granted_effect
     local def_index grant_index candidate is_profile_ref allowed rule output_key
     local tmp
-    local -a sources=() definition_names=() definition_effects=() definition_rules=()
+    local -a sources=() definition_sources=() definition_names=() definition_effects=() definition_rules=()
     local -a grant_names=() grant_effects=() candidates=()
     local -A seen_definitions=() seen_output=()
-    sources+=("$(file_for_scope "$scope" exec-def.txt)")
-    sources+=("$(file_for_scope "$scope" exec-approval.txt)")
+    _approve_collect_exec_definition_sources "$scope" definition_sources
+    sources=("${definition_sources[@]}" "$(file_for_scope "$scope" exec-approval.txt)")
     tmp="$(mktemp)" || die "Unable to create temporary file."
 
     for source in "${sources[@]}"; do
@@ -356,15 +412,20 @@ _approve_list_exec_definitions() {
 }
 
 _approve_determine_exec_scope() {
-    local candidate_scope
+    local candidate_scope dir file
+    local -a scope_dirs=()
     for candidate_scope in "${SCOPE_ORDER[@]}"; do
-        if [[ "$candidate_scope" == default ]]; then
-            break
-        fi
-        if [[ -f "${SCOPE_DIR[$candidate_scope]}/exec-def.txt" || -f "${SCOPE_DIR[$candidate_scope]}/exec-approval.txt" ]]; then
-            printf '%s\n' "$candidate_scope"
-            return 0
-        fi
+        [[ "$candidate_scope" == default ]] && break
+        IFS=: read -r -a scope_dirs <<< "${SCOPE_DIRS[$candidate_scope]:-}"
+        for dir in "${scope_dirs[@]}"; do
+            [[ -n "$dir" ]] || continue
+            for file in "$dir"/exec-*.txt; do
+                if [[ -f "$file" ]]; then
+                    printf '%s\n' "$candidate_scope"
+                    return 0
+                fi
+            done
+        done
     done
     printf 'default\n'
 }
@@ -416,11 +477,12 @@ handle_approve_command() {
         exec)
             approval_filename="exec-approval.txt"
             ;;
-        exec-def)
-            approval_filename="exec-def.txt"
+        exec-*)
+            [[ "$approval_type" =~ ^exec-[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "Invalid execution approval type: $approval_type. Expected exec-<name>."
+            approval_filename="${approval_type}.txt"
             ;;
         *)
-            die "Unknown approval type: $approval_type (expected file, exec, or exec-def)."
+            die "Unknown approval type: $approval_type (expected file, exec, or exec-<name>)."
             ;;
     esac
 
@@ -549,7 +611,7 @@ handle_approve_command() {
             mkdir -p "${SCOPE_DIR[$scope]}"
             handle_text_file_command "$filepath" "$subcmd" "$@"
             deduplicate_files "$filepath"
-            if [[ "$approval_type" == exec || "$approval_type" == exec-def ]]; then
+            if [[ "$approval_type" == exec || "$approval_type" == exec-* ]]; then
                 _approve_compile_exec_cache update || die "Unable to compile execution approval rules."
             fi
             ;;
@@ -567,7 +629,7 @@ handle_approve_command() {
                 [[ "$remove" == true ]] || printf '%s\n' "$line" >> "$tmpfile"
             done < "$filepath"
             mv "$tmpfile" "$filepath"
-            if [[ "$approval_type" == exec || "$approval_type" == exec-def ]]; then
+            if [[ "$approval_type" == exec || "$approval_type" == exec-* ]]; then
                 _approve_compile_exec_cache update || die "Unable to compile execution approval rules."
             fi
             ;;

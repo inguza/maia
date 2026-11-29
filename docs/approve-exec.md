@@ -48,25 +48,82 @@ are allowed.
 Rule elements are matched in the order written:
 
 ```text
-{ <option> ... }       force options into the command
-[ <option-pattern> ... ]
-                       allow optional options at this position
-<argument-pattern>     match one argument
-§<n>                   match exactly n ordinary arguments
-§*                     match zero or more ordinary arguments
-§+                     match one or more ordinary arguments
-%*                     match zero or more path operands
-%+                     match one or more path operands
+{ <string> ... }         silently inject literal string(s) at this position
+[ <option-pattern> ... ] allow options at this position
+[ ... { <option> ... } ] allow options and ensure these options in the group
+<argument-pattern>       match one argument
+§<n>                     match exactly n ordinary arguments
+§*                       match zero or more ordinary arguments
+§+                       match one or more ordinary arguments
+%*                       match zero or more path operands
+%+                       match one or more path operands
 ```
 
-A forced-option group inserts its literal options into the resulting command;
-the caller must omit them. An optional-option group accepts zero or more of its
-listed options, in any order, at that position in the rule. Prefix an entry
-with `!` to deny matching options in that group. A denied option rejects the
-rule.
+An option group accepts zero or more listed options, in any order, at
+that position in the rule.
 
-Short-option clusters are accepted when every single-letter option is
-explicitly allowed. Long options are matched as whole arguments.
+A standalone brace group silently injects its whitespace-separated literal
+strings at that position without checking whether the caller also supplied
+them. The injected values are not restricted to options and are not matched
+against caller arguments. For example, `{--color always}` injects two argv
+elements, `--color` and `always`; if the caller separately supplies the same
+value, duplicates are possible.
+
+A brace group nested inside an option group ensures its literal options are
+present in the resulting command. Caller-supplied options are accepted and kept
+in their original position among the other options in the outer group; if
+omitted, they are added after the caller-supplied options.
+
+For example:
+
+```text
+grep [-i -x {-E}] §1 %*:define util-grep
+```
+
+The caller may supply `-E` before or after `-i` and `-x`; if -E absent, it is
+added. Do not repeat ensured options in the outer optional list.
+
+Use the nested form when an option must be ensured but the caller may place it
+anywhere among the other options in the group. For example,
+
+`grep [-i -x {-E}] ...` accepts `-E` before or after `-i` and `-x`, and adds it
+once if omitted.
+
+Prefix an ordinary optional entry with `!` to deny matching options in that
+group. A denied option rejects the rule when supplied.
+
+### Short-option clusters and injected options
+
+Within an option group, a short-option cluster such as `-Ei` is checked as one
+argv argument. The matcher checks each letter against the group's allowed and
+ensured options, but does not split or rewrite the argument. If accepted,
+`-Ei` stays one argv element in its original position. A cluster containing an
+ensured option satisfies that ensure directive, so MAIA does not append a
+second copy.
+
+For example, with:
+
+```text
+grep [-i -x {-E}] §1 %*:define util-grep
+```
+
+both `-Ei` and `-iE` are accepted: each contains the ensured `-E` and allowed
+`-i`. The cluster's order does not matter. If the caller supplies `-i` but not
+`-E`, MAIA keeps `-i` and appends `-E` after the options consumed by the group.
+Long options such as `--color` are matched as whole arguments; they are not
+split into clusters.
+
+A standalone injection is different:
+
+```text
+grep {-E} [-i] §1 %*:define util-grep
+```
+
+MAIA unconditionally inserts `-E` at the brace position; this does not add
+`-E` to the later group's allow-list. Therefore a caller-supplied `-Ei` is
+rejected by `[-i]`, which allows `-i` but not `-E`. Standalone injection does
+not inspect caller arguments, so if a caller-supplied copy is accepted by some
+other rule element, the injected copy remains too and duplicates are possible.
 
 A literal `--` in an option group matches the option terminator. Arguments
 matched after it may begin with `-` and are treated as operands.
@@ -97,15 +154,56 @@ effects.
 
 ## Managing rules
 
-`maia approve --type` selects which approval set an edit changes:
+`maia approve --type` selects which approval file an edit changes:
 
 - `file` manages file approvals and is the default.
-- `exec` manages execution grants and direct execution rules.
-- `exec-def` manages named command definitions.
+- `exec` manages execution grants and direct execution rules in
+  `exec-approval.txt`; `--type exec-approval` is an alias for `--type exec`.
+- Any `exec-<name>` value other than `exec-approval` selects the corresponding
+  `exec-<name>.txt` definition bundle. For example, `--type exec-git` edits
+  `exec-git.txt`. The suffix `def` has no special behavior: `--type exec-def`
+  simply selects the ordinary `exec-def.txt` bundle.
 
 `maia approve list` lists defined profiles, their effects, and whether they
 are allowed. `maia approve refresh` rebuilds effective execution rules;
 `maia approve verify` checks whether they are current.
+
+## Definition bundles and scope resolution
+
+Execution definitions can be split across files named `exec-<name>.txt`.
+For example, `exec-gnu.txt` and `exec-git.txt` can hold separate command
+profiles. The distinct bundles are additive, so adding a local bundle does not
+hide the other bundles.
+
+For each bundle filename, MAIA starts with plugin sources, then considers
+scoped files from the least-specific inherited scope up to the requested
+scope. The highest-priority available copy of each filename is selected. Files
+with different names accumulate; a higher-priority copy replaces the whole
+file with the same name. Thus a session `exec-git.txt` replaces an inherited
+`exec-git.txt`, while inherited `exec-gnu.txt` remains active. The override is
+by filename, not by profile name. `default` has no writable scope directory;
+when resolving it, only plugin bundles are available.
+
+Plugin bundles are discovered under each plugin's `exec/` directory, for
+example `<plugin>/exec/exec-git.txt`. Plugin bundles are fallback sources;
+scoped files take precedence over a plugin file with the same name. Plugin
+roots are searched in the order provided by `MAIA_PLUGIN_PATH` (or the
+configured default plugin roots), with later matching plugin files taking
+precedence over earlier ones. `exec-approval.txt` remains the separate scoped
+file for grants and direct approvals; it is not treated as a definition
+bundle.
+
+Use `maia approve --type exec-<name> replace ...` (or another edit command)
+to edit the corresponding bundle in the selected scope. For example,
+`maia approve --type exec-git replace ...` edits `exec-git.txt`; `exec-def` is
+just another bundle name. Installation and plugin bundles can also be managed
+by placing files directly in their source directories. Put `exec-gnu.txt` and
+`exec-git.txt` in an installation or system scope to ship separate bundles,
+and put a same-named file in a more specific scope only when you intend to
+replace that bundle. After changing definitions or grants, run
+`maia approve refresh` to rebuild the session's effective execution-rule
+cache. `maia approve list` displays the resolved profiles for its selected
+scope.
 
 ## Examples
 
@@ -137,7 +235,7 @@ inside an element do not split it. The array is not interpreted as shell
 syntax. Use `core-pipe` or `core-sequence` to compose command calls.
 
 When a rule matches, the command runs with the approved arguments, including
-forced options and any path expansion. If no rule matches, MAIA creates a
+injected or ensured options and any path expansion. If no rule matches, MAIA creates a
 pending execution change instead. Approval is not a sandbox: a program may
 interpret its arguments as scripts, access the network, write files, or launch
 other programs. Keep profiles narrow and declare their effects accurately.
