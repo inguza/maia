@@ -39,10 +39,12 @@ COMMANDS
       List defined command profiles, their concrete rules, and grant status.
 
   refresh
-      Rebuild the effective execution approval cache.
+      Rebuild effective execution approvals from both exec rule sets.
+      This operation is cross-type; --type is not required.
 
   verify
-      Verify the execution approval cache against the effective rules.
+      Verify effective execution approvals against both exec rule sets.
+      This operation is cross-type; --type is not required.
 
   replace <entry> [...]
       Replace approval definition (same as clear and append)
@@ -372,7 +374,10 @@ handle_approve_command() {
         approve_usage
     fi
 
-    local scope="" scopearg="" approval_type="file" approval_filename="file-approval.txt"
+    # Consume global flags before determining the command and selected rule type.
+    local scope=""
+    local scopearg=""
+    local approval_type="file"
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -h|--help)
@@ -394,70 +399,87 @@ handle_approve_command() {
                 fi
                 approval_type="$2"
                 shift 2
-                case "$approval_type" in
-                    file) approval_filename="file-approval.txt" ;;
-                    exec) approval_filename="exec-approval.txt" ;;
-                    exec-def) approval_filename="exec-def.txt" ;;
-                    *) die "Unknown approval type: $approval_type (expected file, exec, or exec-def)." ;;
-                esac
                 ;;
             *)
                 break
                 ;;
         esac
     done
+
+    # Resolve the selected type to the backing file and prompt type.
+    local approval_filename=""
     local prompt_type="approval"
+    case "$approval_type" in
+        file)
+            approval_filename="file-approval.txt"
+            ;;
+        exec)
+            approval_filename="exec-approval.txt"
+            ;;
+        exec-def)
+            approval_filename="exec-def.txt"
+            ;;
+        *)
+            die "Unknown approval type: $approval_type (expected file, exec, or exec-def)."
+            ;;
+    esac
 
     local subcmd="${1:-view}"
     shift || true
-    local exec_cache_mode=update
 
+    # Determine the default scope for the selected rule type. Listing and cache
+    # maintenance operate on execution rules across types, so resolve their
+    # scope from the execution rule files instead.
     determine_implicit_scope "${approval_filename%.txt}"
-    if [[ "$subcmd" == list ]]; then
-        implicit_scope="$(_approve_determine_exec_scope)"
-    fi
+    case "$subcmd" in
+        list|refresh|verify)
+            implicit_scope="$(_approve_determine_exec_scope)"
+            ;;
+    esac
     if [[ "$scopearg" == "yes" && -z "$scope" ]]; then
         printf '%s\n' "$implicit_scope"
         return
     fi
 
-    # Special default scope handling
+    # Special default scope handling, matching the management commands' rules.
     if [[ -z "$scope" ]]; then
         case "$subcmd" in
             list)
                 if [[ "$implicit_scope" == default ]]; then
-                    scope=session
+                    scope="session"
                 else
                     scope="$implicit_scope"
                 fi
                 ;;
             refresh|verify)
-                scope=session
+                scope="session"
                 ;;
             *)
                 :
                 ;;
         esac
     fi
-
     if [[ -z "$scope" ]]; then
-	scope="session"
+        scope="session"
     fi
 
     validate_scope "$scope"
     case "$subcmd" in
-        view|list|refresh|verify) ;;
-        *) [[ "$scope" != default ]] || die "The default scope cannot store approval rules." ;;
+        view|list|refresh|verify)
+            ;;
+        *)
+            [[ "$scope" != default ]] || die "The default scope cannot store approval rules."
+            ;;
     esac
     load_settings "$scope"
 
     local filepath="${SCOPE_DIR[$scope]}/${approval_filename}"
 
+    # Materialize inherited definitions before editing, or create an empty
+    # local definition when there is nothing to inherit.
     case "$subcmd" in
-	append|enable|allow)
-	    mkdir -p "${SCOPE_DIR[$scope]}"
-            # Start an explicit definition by inheriting this rule type's
-            # effective file from the selected scope, then append the new entry.
+        append|enable|allow)
+            mkdir -p "${SCOPE_DIR[$scope]}"
             if [[ ! -f "$filepath" ]]; then
                 local inherited_file
                 inherited_file="$(file_for_scope "$scope" "$approval_filename")"
@@ -469,8 +491,8 @@ handle_approve_command() {
                     : > "$filepath"
                 fi
             fi
-	    subcmd="append"
-	    ;;
+            subcmd="append"
+            ;;
         disable|change|edit)
             mkdir -p "${SCOPE_DIR[$scope]}"
             if [[ ! -f "$filepath" ]]; then
@@ -484,14 +506,14 @@ handle_approve_command() {
                     : > "$filepath"
                 fi
             fi
-	    ;;
+            ;;
         clear|clearnonotice)
             mkdir -p "${SCOPE_DIR[$scope]}"
             : > "$filepath"
             ;;
-	*)
-	    :
-	    ;;
+        *)
+            :
+            ;;
     esac
 
     case "$subcmd" in
@@ -505,19 +527,14 @@ handle_approve_command() {
                 die "Usage: maia approve [--scope <scope>] list [--json]"
             fi
             _approve_list_exec_definitions "$scope" "$list_format"
-            exec_cache_mode=""
             ;;
         refresh)
-            if [[ "$approval_type" == file ]]; then
-                die "The refresh command is available only for exec and exec-def types."
-            fi
-            exec_cache_mode=refresh
+            # Cross-type maintenance rebuilds the combined execution rules.
+            _approve_compile_exec_cache refresh || die "Unable to compile execution approval rules."
             ;;
         verify)
-            if [[ "$approval_type" == file ]]; then
-                die "The verify command is available only for exec and exec-def types."
-            fi
-            exec_cache_mode=verify
+            # Verify the combined execution rules, regardless of --type.
+            _approve_compile_exec_cache verify || die "Unable to compile execution approval rules."
             ;;
         view|"")
             local effective_file
@@ -532,6 +549,9 @@ handle_approve_command() {
             mkdir -p "${SCOPE_DIR[$scope]}"
             handle_text_file_command "$filepath" "$subcmd" "$@"
             deduplicate_files "$filepath"
+            if [[ "$approval_type" == exec || "$approval_type" == exec-def ]]; then
+                _approve_compile_exec_cache update || die "Unable to compile execution approval rules."
+            fi
             ;;
         disable)
             local tmpfile entry line remove
@@ -547,13 +567,12 @@ handle_approve_command() {
                 [[ "$remove" == true ]] || printf '%s\n' "$line" >> "$tmpfile"
             done < "$filepath"
             mv "$tmpfile" "$filepath"
+            if [[ "$approval_type" == exec || "$approval_type" == exec-def ]]; then
+                _approve_compile_exec_cache update || die "Unable to compile execution approval rules."
+            fi
             ;;
         *)
             die "Unknown approve subcommand: $subcmd"
             ;;
     esac
-
-    if [[ ( "$approval_type" == exec || "$approval_type" == exec-def ) && -n "$exec_cache_mode" ]]; then
-        _approve_compile_exec_cache "$exec_cache_mode" || die "Unable to compile execution approval rules."
-    fi
 }
