@@ -2,6 +2,7 @@
 ------------------------------------------------------------------------------------
 *  core-echo                        -                (<MAIA_ROOT>/lib/maia/config/exec-basic.txt)
 *  core-printf                      -                (<MAIA_ROOT>/lib/maia/config/exec-basic.txt)
+*  core-sleep                       -                (<MAIA_ROOT>/lib/maia/config/exec-basic.txt)
 *  util-cat                         -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
 *  util-date                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
 *  util-diff                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)

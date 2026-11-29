@@ -77,7 +77,8 @@ run_approve_cmd "approve_list_all_no_write" list
 run_command_cmd "date_s" date +somestring
 # ls
 run_command_cmd "ls" ls
-run_command_cmd "ls-l" ls '-l'
+# will give new date every day
+#run_command_cmd "ls-l" ls '-l'
 run_command_cmd "ls-s" ls '*'
 
 echo "aaaa" > "$XMAIA_HOME/file-to-see.txt"

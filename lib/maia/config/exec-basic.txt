@@ -1,0 +1,3 @@
+echo §*:define core-echo
+printf §*:define core-printf
+sleep §1:define core-sleep

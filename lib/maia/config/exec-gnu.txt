@@ -1,0 +1,13 @@
+date [-d §1 --date=§1 -u --utc --universal] §*:define util-date
+grep [{-E} -R -F -G -i -v -w -x -c -s -n -a -I -A /[0-9]+/ -B /[0-9]+/] [--] §1 %*:define util-grep
+ls [-B -l --time-style=long-iso -d -f -G -h -o -t -r -U -1] [--] %*:define util-ls
+sort [-n -s -v --show-nonprinting] [--] %*:define util-sort
+cat [--] %*:define util-cat
+head [-n /[0-9]+//] [--] %*:define util-head
+tail [-n /[0-9]+//] [--] %*:define util-tail
+wc [-c --bytes -m --chars -l --lines -w --words] [--] %*:define util-wc
+sed [--posix -n -s -E -r --regexp-extended] [--] %*:define util-sed
+sed [--posix -n -s -E -r --regexp-extended -i] [--] %*:define util-sed:write
+uniq [-c -d -D -i -u] %*:define util-uniq
+diff [-u -w -N -e -s -q --brief --report-identical-files] %*:define util-diff
+patch [-b --backup-if-mismatch --no-backup-if-mismatch -c --dry-run -e -f -F /[0-9]+/ -l -n --posix -s -t -T -u -Z -p/[0-9]+/] [--] %*:define util-patch:write
