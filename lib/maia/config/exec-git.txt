@@ -1,0 +1,27 @@
+git status [-s --short -b --branch] [--] %*:define git-status
+git log [--no-decorate --source] [--] %*:define git-log
+git show [--abbrev-commit --oneline] §*:define git-show
+git diff [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base]:define git-diff
+git diff [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] §1:define git-diff
+git diff [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] [--] %+:define git-diff
+git diff [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] §1 [--] %+:define git-diff
+git commit [--dry-run --short -q --quiet] -m * -- %*:define git-commit:write
+git reset [--soft --mixed --hard --merge -q --quiet --no-refresh]:define git-reset:write
+git reset [--soft --mixed --hard --merge -q --quiet] §1:define git-reset:write
+git reset [--soft --mixed --hard --merge -q --quiet] -- %+:define git-reset:write
+git reset [--soft --mixed --hard --merge -q --quiet] §1 -- %+:define git-reset:write
+git restore [-m --merge] [--] %+:define git-restore:write
+git add [-f --force --dry-run -N --intent-to-add --refresh] [--] %+:define git-add:write
+git clean [-f --force -n --dry-run -q --quiet -x -X -d] [--] %*:define git-clean:write
+git switch [-f --force -q --quiet] /[^-].*/:define git-switch:write
+git switch -c /[^-].*/:define git-switch:write
+git switch -C /[^-].*/:define git-switch:write
+git rebase [--continue --skip --abort --quit -q --quiet -f --force-rebase --no-ff] §*:define git-rebase:write
+git merge [--continue --abort --quit --apply -q --quiet --commit --no-commit -ff --ff-only --no-ff --squash --no-squash --stat -n --no-stat] §*:define git-merge:write
+git revert --no-edit [-n --no-commit --continue --skip --quit --abort] §*:define git-revert:write
+git branch [-d -D -c -C -m -M] §*:define git-branch:write
+git rm [-f --force -n --dry-run -r --cached -q --quiet] [--] %+:define git-rm:write
+git mv [-f --force -n --dry-run] %+:define git-mv:write
+git pull [-q --quiet --rebase --ff-only --ff --no-ff] §*:define git-pull:write+network
+git push [-q --quiet] §*:define git-push:push
+git fetch [-q --quiet -f --force -t --tags -n --no-tags --stdin] §*:define git-fetch:write+network

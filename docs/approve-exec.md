@@ -49,6 +49,7 @@ Rule elements are matched in the order written:
 §<n>                     match exactly n ordinary arguments
 §*                       match zero or more ordinary arguments
 §+                       match one or more ordinary arguments
+%<n>                     match exactly n path operands
 %*                       match zero or more path operands
 %+                       match one or more path operands
 ```
@@ -135,15 +136,35 @@ other rule element, the injected copy remains too and duplicates are possible.
 A literal `--` in an option group matches the option terminator. Arguments
 matched after it may begin with `-` and are treated as operands.
 
-`<argument-pattern>` matches one argument. Unquoted patterns use shell-style
-glob matching: `*`, `?`, and bracket expressions. A slash-delimited
-`/.../` pattern is a Bash extended regular expression matched against the
-whole argument. Prefix an option pattern with `!` to deny a match.
+`<argument-pattern>` matches one argv element. Unquoted patterns use
+shell-style glob matching: `*`, `?`, and bracket expressions. Thus `*` is a
+pattern for any characters within one argument; it does not consume multiple
+arguments. A slash-delimited `/.../` pattern is a Bash extended regular
+expression matched against the whole argument. Prefix an option pattern with
+`!` to deny a match.
+
+`§<n>` is a positional count slot: it consumes exactly `n` ordinary arguments
+at that point in the rule. An ordinary argument is one that does not begin
+with `-` (except the lone argument `-`). After a matched `--` option terminator,
+arguments beginning with `-` are accepted as operands too. `§<n>` counts
+arguments; it does not match their contents or serve as an option-value
+pattern.
+
+A glob such as `*` is a pattern for one argv element. For example, `cmd -d *`
+matches `cmd -d xx`, just as `cmd -d §1` does. They differ when the value
+begins with a dash: `cmd -d *` also matches `cmd -d -x`, because `*` matches
+any content in that one value; `cmd -d §1` rejects `-x` as option-like unless
+`--` has already ended option parsing. Use a pattern after an option when its
+value may be dash-prefixed or should be constrained by content. Inside an
+option group, write the option and its value pattern together, such as
+`[-d *]`; the matcher treats them as a pair.
 
 Variable-count slots (`§*`, `§+`, `%*`, `%+`) must be the final rule element;
-they consume the remaining arguments. `%` slots mark arguments for MAIA path
-glob expansion. Other arguments, including patterns and scripts, are not
-expanded as paths. Quoting or escaping glob metacharacters makes a path literal.
+they consume the remaining arguments. Path slots (`%<n>`, `%*`, `%+`) must also
+be final. `%<n>` matches exactly `n` path operands, for example `%1` for one
+path; `%` slots mark arguments for MAIA path validation and glob expansion.
+Other arguments, including patterns and scripts, are not expanded as paths.
+Quoting or escaping glob metacharacters makes a path literal.
 MAIA rejects absolute paths and `..` components. This lexical check does not
 prevent a workspace symlink from resolving outside the workspace.
 

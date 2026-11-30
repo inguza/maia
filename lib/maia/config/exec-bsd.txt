@@ -1,0 +1,1 @@
+file [-b -c --extension -i --mime --mime-type --mime-encoding -l -L -z --uncompress -Z --uncompress-noreport] [--] %*:define util-file

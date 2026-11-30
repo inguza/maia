@@ -1,0 +1,1 @@
+pandoc [--quiet --list-input-formats --list-output-formats -f /[A-Za-z0-9]+/ -t /[A-Za-z0-9]+/] %*:define pandoc

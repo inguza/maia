@@ -1,0 +1,2 @@
+lynx -dump [-accept_all_cookies -center -force_secure -list_decoded -list_inline -listonly -mime_header -nolist -nonumbers -noredir -nostatus -notitle -reload -short_url -source] /https?:\/\/.+/:define web-browser-lynx:network
+lynx -dump [-accept_all_cookies -center -force_secure -list_decoded -list_inline -listonly -nonumbers -nostatus -notitle -reload -short_url] /https?:\/\/.+/:define web-search-lynx:network

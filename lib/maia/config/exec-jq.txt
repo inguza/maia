@@ -1,0 +1,2 @@
+jq [--slurp -s --stream --tab --sort-keys -S -r --raw-output -e --raw-input -R --null-input -n -c --compact-output] §1 %*:define jq
+jq [--slurp -s --stream --tab --sort-keys -S -r --raw-output -e --raw-input -R --null-input -n -c --compact-output] -f %+:define jq

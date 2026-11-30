@@ -228,6 +228,12 @@ _exec_compile_rule() {
             if (( index != ${#tokens[@]} - 1 )); then
                 return 1
             fi
+        elif [[ "$token" =~ ^%([0-9]+)$ ]]; then
+            token_types+=(pathcount)
+            token_values+=("${BASH_REMATCH[1]}")
+            if ((${#BASH_REMATCH[1]} > 6)) || (( index != ${#tokens[@]} - 1 )); then
+                return 1
+            fi
         elif [[ "$token" == '%*' || "$token" == '%+' ]]; then
             token_types+=(pathrest)
             token_values+=("$token")
@@ -515,6 +521,21 @@ _exec_rule_matches() {
                     fi
                     output_args+=("$value")
                     output_paths+=(false)
+                    arg_index=$((arg_index + 1))
+                done
+                ;;
+            pathcount)
+                count=$((10#${value}))
+                if (( arg_index + count != ${#call_args[@]} )); then
+                    return 1
+                fi
+                for ((i=0; i<count; i++)); do
+                    value="${call_args[arg_index]}"
+                    if [[ "$dash_mode" != true ]] && _exec_is_option_like "$value"; then
+                        return 1
+                    fi
+                    output_args+=("$value")
+                    output_paths+=(true)
                     arg_index=$((arg_index + 1))
                 done
                 ;;

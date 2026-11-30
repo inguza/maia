@@ -1,0 +1,1 @@
+curl [{--no-progress-meter} -i -G --get --raw -s -S -X POST --header /[^@].*/ --data /[^@].*/ --data-raw /[^@].*/ --data-binary /[^@].*/ --json /[^@].*/] /https?:\/\/.+/:define web-browser-curl:network
