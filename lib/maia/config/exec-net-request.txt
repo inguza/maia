@@ -1,0 +1,2 @@
+netcat §2:define net-request-tcp:network
+openssl s_client -connect /[A-Za-z0-9._-]+:[0-9]+/ -quiet:define net-request-ssl:network
