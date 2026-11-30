@@ -142,16 +142,27 @@ expand_allowed_skillset_context_file() {
     local allow_glob="$(make_glob_from_file "$skillset_file")"
     local memory_glob="$(make_glob_from_file "$skillset_context_file")"
     local skills="$(get_all_ordered_skill_names "name")"
+    local line skill
+    local -a preserved_lines=()
+    if [[ -f "$skillset_context_file" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            if line_is_comment "$line" || line_is_disabled "$line"; then
+                preserved_lines+=("$line")
+            fi
+        done < "$skillset_context_file"
+    fi
     rm -f "${skillset_context_file}"
-    if [[ -e "$skillset_file" ]] ; then
-	touch "${skillset_context_file}"
-	while IFS=' ' read -r skill ; do
-	    if [[ -n $allow_glob && $skill == $allow_glob ]]; then
-		if [[ -n $memory_glob && $skill == $memory_glob ]]; then
-		    echo $skill >> "${skillset_context_file}"
-		fi
-	    fi
-	done <<< "$skills"
+    if [[ -e "$skillset_file" || ${#preserved_lines[@]} -gt 0 ]]; then
+        touch "${skillset_context_file}"
+        while IFS=' ' read -r skill ; do
+            if [[ -n $allow_glob && $skill == $allow_glob && -n $memory_glob && $skill == $memory_glob ]]; then
+                printf '%s\n' "$skill" >> "${skillset_context_file}"
+            fi
+        done <<< "$skills"
+        for line in "${preserved_lines[@]}"; do
+            printf '%s\n' "$line" >> "${skillset_context_file}"
+        done
     fi
 }
 

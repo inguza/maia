@@ -87,7 +87,7 @@ if ($patternsResult['status'] !== 0) {
 $patterns = [];
 foreach (preg_split('/\R/', $patternsResult['output']) as $line) {
     $line = rtrim($line, "\r");
-    if ($line !== '') {
+    if ($line !== '' && !preg_match('/^\s*#/', $line)) {
         $patterns[] = $line;
     }
 }

@@ -249,19 +249,48 @@ handle_instruction_command() {
             # Materialize inherited selections before removing from this scope.
             mkdir -p "${SCOPE_DIR[$scope]}"
             copy_over "$scope" "$prompt_type" "$filepath"
-            # Forget instructions
             if [[ ! -s "$filepath" ]]; then
-                # Nothing to forget if file does not exist, or if it is empty
                 return 0
             fi
-            # Read current instructions
-	    mapfile -t current_instructions_globs < "$filepath"
-	    mapfile_from_command current_instructions expand_instruction_wildcards "${current_instructions_globs[@]}"
 
-            # Expand wildcards for given patterns
-            local matched_instructions=()
+            local -a current_instructions_globs=() current_instructions=() active_patterns=()
+            local -a preserved_lines=() disabled_requests=() matched_instructions=() new_instructions=()
+            local line pattern instruction ms disabled_line remove
             for pattern in "$@"; do
-                # Convert wildcard to regex
+                if line_is_disabled "$pattern"; then
+                    disabled_requests+=("$pattern")
+                else
+                    active_patterns+=("$pattern")
+                fi
+            done
+
+            # Keep comments and disabled entries out of matching. Preserve them
+            # when rewriting the active instruction selections.
+            while IFS= read -r line || [[ -n "$line" ]]; do
+                line="$(strip_cr "$line")"
+                if [[ -z "$line" ]]; then
+                    continue
+                elif line_is_comment "$line"; then
+                    preserved_lines+=("$line")
+                    continue
+                elif line_is_disabled "$line"; then
+                    remove=false
+                    for disabled_line in "${disabled_requests[@]}"; do
+                        if [[ "$line" == "$disabled_line" ]]; then
+                            remove=true
+                            break
+                        fi
+                    done
+                    [[ "$remove" == true ]] || preserved_lines+=("$line")
+                    continue
+                fi
+                current_instructions_globs+=("$line")
+            done < "$filepath"
+
+            mapfile_from_command current_instructions expand_instruction_wildcards "${current_instructions_globs[@]}"
+
+            # Expand wildcards for the requested active patterns.
+            for pattern in "${active_patterns[@]}"; do
                 local regex_pattern="^${pattern//\*/.*}$"
                 for instruction in "${current_instructions[@]}"; do
                     if [[ $instruction =~ $regex_pattern ]]; then
@@ -269,8 +298,6 @@ handle_instruction_command() {
                     fi
                 done
             done
-            # Remove matched instructions from current instructions
-            local new_instructions=()
             for instruction in "${current_instructions[@]}"; do
                 local skip=false
                 for ms in "${matched_instructions[@]}"; do
@@ -279,12 +306,13 @@ handle_instruction_command() {
                         break
                     fi
                 done
-                if ! $skip; then
-                    new_instructions+=("$instruction")
-                fi
+                [[ "$skip" == true ]] || new_instructions+=("$instruction")
             done
-            # Update the allowed instructions file
-            printf '%s\n' "${new_instructions[@]}" > "$filepath"
+
+            {
+                printf '%s\n' "${new_instructions[@]}"
+                printf '%s\n' "${preserved_lines[@]}"
+            } > "$filepath"
             ;;
         *)
             die "Unknown instruction subcommand: $subcmd"

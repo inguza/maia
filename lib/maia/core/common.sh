@@ -1504,7 +1504,9 @@ fileset_content_extract() {
 	    # Git Bash workaround
 	    spec="$(strip_cr "$spec")"
 	    # Skip empty lines and comments
-            [[ -z "$spec" || -n "${seen[$spec]}" || "$spec" =~ ^# ]] && continue
+	    [[ -z "$spec" || -n "${seen[$spec]}" ]] && continue
+            line_is_comment "$spec" && continue
+            line_is_disabled "$spec" && continue
 	    if [[ "$action" != "list" ]] ; then
 		spec=$(apply_default_filter_to_spec "$spec" "$default_filter")
 	    fi
@@ -2206,6 +2208,23 @@ curl_extra_headers() {
     fi
 }
 
+line_is_comment() {
+    [[ "$1" =~ ^[[:space:]]*# ]]
+}
+
+line_is_disabled() {
+    [[ "$1" =~ ^![[:space:]]+ ]]
+}
+
+line_entry_value() {
+    local value="$(strip_cr "$1")"
+    if line_is_disabled "$value"; then
+        value="${value#!}"
+        value="${value#${value%%[![:space:]]*}}"
+    fi
+    printf '%s' "$value"
+}
+
 make_glob_from_file() {
     local patternfile="$1" result=''
     if [[ ! -e "$patternfile" ]] ; then
@@ -2213,6 +2232,9 @@ make_glob_from_file() {
     fi
     while IFS= read -r pattern || [[ -n "$pattern" ]]; do
 	pattern="$(strip_cr "$pattern")"
+        [[ -z $pattern ]] && continue
+        line_is_comment "$pattern" && continue
+        line_is_disabled "$pattern" && continue
         [[ -z $pattern ]] && continue
         [[ -n $result ]] && result+='|'
         result+="$pattern"

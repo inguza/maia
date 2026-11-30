@@ -43,7 +43,8 @@ function instruction_context_run(array $arguments): array
 function instruction_context_pattern(mixed $value): string
 {
     $pattern = trim((string) $value);
-    if ($pattern === '' || strlen($pattern) > 200 || !preg_match('/^[A-Za-z0-9_.%+*?@!()|\[\]-]+$/D', $pattern)) {
+    $rule = preg_match('/^!\s+(.+)$/D', $pattern, $matches) === 1 ? trim($matches[1]) : $pattern;
+    if ($pattern === '' || strlen($pattern) > 200 || !preg_match('/^[A-Za-z0-9_.%+*?@!()|\[\]-]+$/D', $rule)) {
         instruction_context_error(400, 'Enter a valid instruction name or glob pattern.');
     }
     return $pattern;
@@ -104,7 +105,10 @@ $patternResult = instruction_context_run(['instruction', '--scope', $scope, 'vie
 if ($patternResult['status'] !== 0) {
     instruction_context_error(502, trim($patternResult['error']) ?: 'Unable to read instruction patterns.');
 }
-$patterns = array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/', $patternResult['output'])))));
+$patterns = array_values(array_unique(array_filter(
+    array_map('trim', preg_split('/\R/', $patternResult['output'])),
+    static fn(string $line): bool => $line !== '' && !preg_match('/^\s*#/', $line)
+)));
 $scopeResult = instruction_context_run(['instruction', '--scope']);
 $effectiveScope = $scopeResult['status'] === 0 ? (trim($scopeResult['output']) ?: 'default') : 'default';
 $listResult = instruction_context_run(['instruction', 'list']);

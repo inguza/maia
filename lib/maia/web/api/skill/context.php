@@ -97,8 +97,19 @@ if ($method === 'GET') {
     $patternLines = [];
     foreach (preg_split('/\R/', $patterns['output']) as $line) {
         $line = rtrim($line, "\r");
-        if ($line !== '') {
+        if ($line !== '' && !preg_match('/^\s*#/', $line)) {
             $patternLines[] = $line;
+        }
+    }
+    $memory = skill_context_run(['skill', '--scope', $scope, '--type', 'memory', 'view']);
+    if ($memory['status'] !== 0) {
+        skill_context_error(502, trim($memory['error']) ?: 'Unable to read skill memory patterns.');
+    }
+    $memoryPatternLines = [];
+    foreach (preg_split('/\R/', $memory['output']) as $line) {
+        $line = rtrim($line, "\r");
+        if ($line !== '' && !preg_match('/^\s*#/', $line)) {
+            $memoryPatternLines[] = $line;
         }
     }
 
@@ -113,6 +124,7 @@ if ($method === 'GET') {
         'memoryTargetScope' => $scope,
         'requestedScope' => $scope,
         'patterns' => array_values(array_unique($patternLines)),
+        'memoryPatterns' => array_values(array_unique($memoryPatternLines)),
         'skills' => $skills,
     ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
     exit;

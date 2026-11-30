@@ -119,6 +119,7 @@ forget_entries() {
 	    local relative_path
             local pattern_file="${patterns[i]}"
             local pattern_suffix=""
+            pattern_file="$(line_entry_value "$pattern_file")"
             if [[ "$pattern_file" == *'|'* ]]; then
                 pattern_suffix="|${pattern_file#*|}"
                 pattern_file="${pattern_file%%|*}"
@@ -141,6 +142,11 @@ forget_entries() {
         local tmp=$(mktemp)
         while IFS= read -r line || [[ -n "$line" ]]; do
 	    line="$(strip_cr "$line")"
+            if line_is_comment "$line"; then
+                printf '%s\n' "$line" >> "$tmp"
+                continue
+            fi
+            local match_line="$(line_entry_value "$line")"
             local keep=true
             for pat in "${patterns[@]}"; do
 		# A pattern must have # in it to remove a resource
@@ -148,7 +154,7 @@ forget_entries() {
 		if [[ "$pat" == *'|'* || "$pat" == *:* ]]; then
 		    [[ "$line" == $pat ]] || continue
 		else
-		    line_file="${line%%[|:]*}"
+		    line_file="${match_line%%[|:]*}"
 		    [[ "$line_file" == $pat ]] || continue
 		fi
                 keep=false
@@ -299,6 +305,7 @@ handle_file_command() {
                 while IFS= read -r line || [[ -n "$line" ]]; do
 		    line="$(strip_cr "$line")"
                     [[ -z "$line" ]] && continue
+                    line_is_comment "$line" && continue
                     seen["$line"]=1
                 done < "$fs"
             done
@@ -384,6 +391,8 @@ handle_file_command() {
                     while IFS= read -r line || [[ -n "$line" ]]; do
                         line="$(strip_cr "$line")"
                         [[ -n "$line" && "$line" != *'#'* ]] || continue
+                        line_is_comment "$line" && continue
+                        line_is_disabled "$line" && continue
                         file_part="${line%%|*}"
                         path="${file_part%%:*}"
                         [[ -n "$path" && ! -v seen_seeds["$path"] ]] || continue
@@ -452,6 +461,10 @@ handle_file_command() {
                 while IFS= read -r line || [[ -n "$line" ]]; do
 		    line="$(strip_cr "$line")"
                     [[ -z "$line" ]] && continue
+                    if line_is_comment "$line" || line_is_disabled "$line"; then
+                        tokeep+=("$line")
+                        continue
+                    fi
 		    # Resources are currently always kept.
 		    if [[ "$line" == *"#"* ]]; then
 			tokeep+=("$line")
@@ -517,6 +530,11 @@ handle_file_command() {
 		services["$name"]="$endpoint"
 	    done
             for path in "$@"; do
+                local disabled_entry=false
+                if line_is_disabled "$path"; then
+                    disabled_entry=true
+                    path="$(line_entry_value "$path")"
+                fi
                 local file_part filter_part
                 if [[ "$path" == *'|'* ]]; then
                     file_part="${path%%|*}"
@@ -572,6 +590,9 @@ handle_file_command() {
                 if [[ "$rel_path" == /* ]]; then
                     warn "Outside workspace root, skipping"
                     continue
+                fi
+                if [[ "$disabled_entry" == true ]]; then
+                    rel_path="! $rel_path"
                 fi
 
                 for fs in "${FILESET_FILES[@]}"; do

@@ -39,7 +39,9 @@ build_list_filter_from_patterns() {
     if [ -e "$allowed_tools_list_file" ] ; then
 	while IFS= read -r line || [[ -n "$line" ]]; do
 	    line="$(strip_cr "$line")"
-            [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]] && continue
+            [[ -z "$line" ]] && continue
+            line_is_comment "$line" && continue
+            line_is_disabled "$line" && continue
             patterns+=("$line")
 	done < "$allowed_tools_list_file"
     fi

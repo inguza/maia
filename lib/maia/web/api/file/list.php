@@ -68,18 +68,22 @@ if ($status !== 0) {
 }
 
 $files = [];
+$seenFiles = [];
 foreach (preg_split('/\R/', $output) as $line) {
     $line = trim($line);
-    if ($line !== '') {
-        $files[] = $line;
+    if ($line === '' || preg_match('/^#/', $line)) {
+        continue;
     }
+    $files[] = $line;
 }
 
 $files = array_values(array_unique($files));
 $workspaceRoot = maia_history_workspace_root();
 $entries = [];
 foreach ($files as $file) {
-    $filePart = explode('|', $file, 2)[0];
+    $disabled = preg_match('/^!\s+/', $file) === 1;
+    $path = $disabled ? preg_replace('/^!\s+/', '', $file) : $file;
+    $filePart = explode('|', $path, 2)[0];
     $actualFile = explode(':', $filePart, 2)[0];
     $candidate = $actualFile;
     if ($workspaceRoot !== null && $candidate !== '' && $candidate[0] !== '/' &&
@@ -89,7 +93,8 @@ foreach ($files as $file) {
     $resolved = $candidate !== '' ? realpath($candidate) : false;
     $size = $resolved !== false && is_file($resolved) ? @filesize($resolved) : false;
     $entries[] = [
-        'path' => $file,
+        'path' => $path,
+        'disabled' => $disabled,
         'sizeBytes' => $size === false ? null : $size,
     ];
 }
