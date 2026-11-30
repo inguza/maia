@@ -324,15 +324,20 @@ handle_config_command() {
 
 	set)
 	    shift
-	    local name=$1
-	    local value=$2
-	    if [[ -z "$name" || -z "$value" ]]; then
-		if [[ -z "$name" ]] ; then
-		    error "Name missing.";
-		fi
-		if [[ -z "$value" ]] ; then
-		    error "Value missing.";
-		fi
+	    if [[ ! ${1+x} ]]; then
+		error "Name missing."
+		config_usage
+		exit 1
+	    fi
+	    if [[ ! ${2+x} ]]; then
+		error "Value missing."
+		config_usage
+		exit 1
+	    fi
+	    local name="$1"
+	    local value="$2"
+	    if [[ -z "$name" ]]; then
+		error "Name missing."
 		config_usage
 		exit 1
 	    fi
@@ -406,14 +411,12 @@ handle_config_command() {
 	    ;;
 
 	*)
-	    local name="$1"
-	    local value="$2"
-	    if [[ -z "$name" && -z "$value" ]]; then
-		show_config "" "$view_scope" "$defaults_array" # This cannot happen since we have "" above
-	    elif [[ -n "$name" && -z "$value" ]] ; then
+	    local name="${1:-}"
+	    local value="${2-}"
+	    if [[ -n "$name" && $# -eq 1 ]] ; then
 		debug "Get config"
 		get_scope_config "$name" "$view_scope" "$defaults_array"
-	    else
+	    elif (( $# >= 2 )); then
 		# Special handling for default_session_filesets to convert CSV to JSON array
 		# TODO change
 		if [[ "$name" == "default_session_filesets" ]]; then
@@ -441,6 +444,8 @@ handle_config_command() {
 		fi
 
 		set_config "$name" "$value" "$target_scope"
+	    else
+		show_config "" "$view_scope" "$defaults_array"
 	    fi
 	    ;;
     esac

@@ -84,6 +84,11 @@ run_config_cmd "default_set" temperature 0.3
 run_config_cmd "show_after_set"
 run_config_cmd "default_get" temperature
 
+# Empty strings are values, not missing arguments.
+run_config_cmd "set_empty_value" set agent_session_prefix ""
+run_config_cmd "get_empty_value" get agent_session_prefix
+run_config_cmd "default_set_empty_value" agent_session_prefix ""
+
 run_config_cmd "show_credentials" --type credentials show
 
 # Cleanup

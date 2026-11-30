@@ -313,7 +313,6 @@ if ($action === 'set') {
     $key = trim((string) ($input['key'] ?? ''));
     $value = $input['value'] ?? null;
     if (!is_string($value)) config_context_error(400, 'Configuration value must be text.');
-    if ($value === '') config_context_error(400, 'An empty value cannot be saved; use Delete to remove the scope value.');
     $allowed = config_context_allowed_keys($scope, $environment, $type === 'cost' ? 'cost' : 'settings');
     if (!isset($allowed[$key]) || config_context_is_hidden_key($key)) {
         config_context_error(400, 'This configuration key is not available in the web interface.');
