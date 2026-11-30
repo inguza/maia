@@ -42,9 +42,16 @@ function instruction_context_run(array $arguments): array
 
 function instruction_context_pattern(mixed $value): string
 {
-    $pattern = trim((string) $value);
-    $rule = preg_match('/^!\s+(.+)$/D', $pattern, $matches) === 1 ? trim($matches[1]) : $pattern;
-    if ($pattern === '' || strlen($pattern) > 200 || !preg_match('/^[A-Za-z0-9_.%+*?@!()|\[\]-]+$/D', $rule)) {
+    $pattern = (string) $value;
+    $trimmed = trim($pattern);
+    $rule = preg_match('/^!\s+(.+)$/D', $trimmed, $matches) === 1 ? trim($matches[1]) : $trimmed;
+    if ($trimmed === '' || strlen($pattern) > 200 || str_contains($pattern, "\0") || str_contains($pattern, "\n") || str_contains($pattern, "\r")) {
+        instruction_context_error(400, 'Enter a valid instruction name or glob pattern.');
+    }
+    if (preg_match('/^\s*#/', $pattern) === 1) {
+        return $pattern;
+    }
+    if (!preg_match('/^[A-Za-z0-9_.%+*?@!()|\[\]-]+$/D', $rule)) {
         instruction_context_error(400, 'Enter a valid instruction name or glob pattern.');
     }
     return $pattern;
@@ -106,8 +113,8 @@ if ($patternResult['status'] !== 0) {
     instruction_context_error(502, trim($patternResult['error']) ?: 'Unable to read instruction patterns.');
 }
 $patterns = array_values(array_unique(array_filter(
-    array_map('trim', preg_split('/\R/', $patternResult['output'])),
-    static fn(string $line): bool => $line !== '' && !preg_match('/^\s*#/', $line)
+    array_map(static fn(string $line): string => rtrim($line, "\r"), preg_split('/\R/', $patternResult['output'])),
+    static fn(string $line): bool => trim($line) !== ''
 )));
 $scopeResult = instruction_context_run(['instruction', '--scope']);
 $effectiveScope = $scopeResult['status'] === 0 ? (trim($scopeResult['output']) ?: 'default') : 'default';

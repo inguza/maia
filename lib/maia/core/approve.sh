@@ -180,7 +180,7 @@ _approve_compile_exec_cache() {
         fi
         while IFS= read -r line || [[ -n "$line" ]]; do
             line="$(strip_cr "$line")"
-            if [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]]; then
+            if [[ -z "$line" ]] || line_is_comment "$line" || line_is_disabled "$line"; then
                 continue
             fi
             if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
@@ -321,7 +321,7 @@ _approve_list_exec_definitions() {
         fi
         while IFS= read -r line || [[ -n "$line" ]]; do
             line="$(strip_cr "$line")"
-            if [[ -z "$line" || "$line" =~ ^[[:space:]]*# ]]; then
+            if [[ -z "$line" ]] || line_is_comment "$line" || line_is_disabled "$line"; then
                 continue
             fi
             if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then

@@ -254,29 +254,26 @@ handle_instruction_command() {
             fi
 
             local -a current_instructions_globs=() current_instructions=() active_patterns=()
-            local -a preserved_lines=() disabled_requests=() matched_instructions=() new_instructions=()
-            local line pattern instruction ms disabled_line remove
+            local -a preserved_lines=() special_requests=() matched_instructions=() new_instructions=()
+            local line pattern instruction ms special_line remove
             for pattern in "$@"; do
-                if line_is_disabled "$pattern"; then
-                    disabled_requests+=("$pattern")
+                if line_is_comment "$pattern" || line_is_disabled "$pattern"; then
+                    special_requests+=("$pattern")
                 else
                     active_patterns+=("$pattern")
                 fi
             done
 
             # Keep comments and disabled entries out of matching. Preserve them
-            # when rewriting the active instruction selections.
+            # unless the exact source line was explicitly removed.
             while IFS= read -r line || [[ -n "$line" ]]; do
                 line="$(strip_cr "$line")"
                 if [[ -z "$line" ]]; then
                     continue
-                elif line_is_comment "$line"; then
-                    preserved_lines+=("$line")
-                    continue
-                elif line_is_disabled "$line"; then
+                elif line_is_comment "$line" || line_is_disabled "$line"; then
                     remove=false
-                    for disabled_line in "${disabled_requests[@]}"; do
-                        if [[ "$line" == "$disabled_line" ]]; then
+                    for special_line in "${special_requests[@]}"; do
+                        if [[ "$line" == "$special_line" ]]; then
                             remove=true
                             break
                         fi

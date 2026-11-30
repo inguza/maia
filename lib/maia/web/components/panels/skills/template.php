@@ -26,9 +26,9 @@
 </div>
 <p id="skills-status" class="status" role="status" aria-live="polite"></p>
 <ul id="skill-pattern-list" class="item-list" aria-label="Allowed skill patterns"></ul>
-<details id="skill-disabled-memory-details" hidden>
-    <summary>Disabled memory patterns</summary>
-    <ul id="skill-disabled-memory-patterns" class="item-list" aria-label="Disabled skill memory patterns"></ul>
+<details id="skill-memory-patterns-details" hidden>
+    <summary>Skill memory patterns</summary>
+    <ul id="skill-memory-patterns" class="item-list" aria-label="Skill memory patterns"></ul>
 </details>
 <details>
     <summary>Available skills</summary>

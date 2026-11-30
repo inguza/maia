@@ -70,8 +70,8 @@ if ($status !== 0) {
 $files = [];
 $seenFiles = [];
 foreach (preg_split('/\R/', $output) as $line) {
-    $line = trim($line);
-    if ($line === '' || preg_match('/^#/', $line)) {
+    $line = rtrim($line, "\r");
+    if (trim($line) === '') {
         continue;
     }
     $files[] = $line;
@@ -81,8 +81,18 @@ $files = array_values(array_unique($files));
 $workspaceRoot = maia_history_workspace_root();
 $entries = [];
 foreach ($files as $file) {
-    $disabled = preg_match('/^!\s+/', $file) === 1;
-    $path = $disabled ? preg_replace('/^!\s+/', '', $file) : $file;
+    $comment = preg_match('/^\s*#/', $file) === 1;
+    $disabled = !$comment && preg_match('/^!\s+/', $file) === 1;
+    $path = $comment ? $file : ($disabled ? preg_replace('/^!\s+/', '', $file) : $file);
+    if ($comment) {
+        $entries[] = [
+            'path' => $path,
+            'comment' => true,
+            'disabled' => false,
+            'sizeBytes' => null,
+        ];
+        continue;
+    }
     $filePart = explode('|', $path, 2)[0];
     $actualFile = explode(':', $filePart, 2)[0];
     $candidate = $actualFile;
@@ -94,6 +104,7 @@ foreach ($files as $file) {
     $size = $resolved !== false && is_file($resolved) ? @filesize($resolved) : false;
     $entries[] = [
         'path' => $path,
+        'comment' => false,
         'disabled' => $disabled,
         'sizeBytes' => $size === false ? null : $size,
     ];

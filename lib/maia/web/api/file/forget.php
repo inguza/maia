@@ -28,8 +28,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'POST') !== 'POST') {
     files_remove_error(405, 'Method not allowed.');
 }
 
-$entry = trim((string) (file_get_contents('php://input') ?: ''));
-if ($entry === '') {
+$entry = (string) (file_get_contents('php://input') ?: '');
+if (trim($entry) === '') {
     files_remove_error(400, 'A known file entry is required.');
 }
 if (strpos($entry, "\0") !== false || str_contains($entry, "\n") || str_contains($entry, "\r")) {

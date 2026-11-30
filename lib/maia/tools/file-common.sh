@@ -188,6 +188,7 @@ approval_is_allowed() {
         while IFS= read -r rule || [[ -n "$rule" ]]; do
             rule="$(strip_cr "$rule")"
             [[ -z "$rule" || "$rule" =~ ^[[:space:]]*# ]] && continue
+            line_is_disabled "$rule" && continue
             [[ "$rule" == *:* ]] || continue
             pattern="${rule%:*}"
             rule_action="${rule##*:}"

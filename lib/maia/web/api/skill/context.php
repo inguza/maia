@@ -97,7 +97,7 @@ if ($method === 'GET') {
     $patternLines = [];
     foreach (preg_split('/\R/', $patterns['output']) as $line) {
         $line = rtrim($line, "\r");
-        if ($line !== '' && !preg_match('/^\s*#/', $line)) {
+        if (trim($line) !== '') {
             $patternLines[] = $line;
         }
     }
@@ -108,7 +108,7 @@ if ($method === 'GET') {
     $memoryPatternLines = [];
     foreach (preg_split('/\R/', $memory['output']) as $line) {
         $line = rtrim($line, "\r");
-        if ($line !== '' && !preg_match('/^\s*#/', $line)) {
+        if (trim($line) !== '') {
             $memoryPatternLines[] = $line;
         }
     }
@@ -167,7 +167,7 @@ if ($action === 'memory') {
     exit;
 }
 
-$pattern = trim((string) ($input['pattern'] ?? ''));
+$pattern = (string) ($input['pattern'] ?? '');
 if ($action === 'append' || $action === 'disable') {
     if ($pattern === '' || str_contains($pattern, "\0") || str_contains($pattern, "\n") || str_contains($pattern, "\r")) {
         skill_context_error(400, 'A skill pattern is required.');
@@ -175,13 +175,17 @@ if ($action === 'append' || $action === 'disable') {
     $command = $action === 'append' ? 'append' : 'disable';
     $result = skill_context_run(['skill', '--scope', $scope, '--type', 'allow', $command, $pattern]);
 } elseif ($action === 'change') {
-    $replacement = trim((string) ($input['replacement'] ?? ''));
+    $replacement = (string) ($input['replacement'] ?? '');
+    $type = (string) ($input['type'] ?? 'allow');
+    if (!in_array($type, ['allow', 'memory'], true)) {
+        skill_context_error(400, 'Invalid skill list type.');
+    }
     foreach ([$pattern, $replacement] as $value) {
-        if ($value === '' || str_contains($value, "\0") || str_contains($value, "\n") || str_contains($value, "\r")) {
+        if (trim($value) === '' || str_contains($value, "\0") || str_contains($value, "\n") || str_contains($value, "\r")) {
             skill_context_error(400, 'Both the existing and replacement skill patterns are required.');
         }
     }
-    $result = skill_context_run(['skill', '--scope', $scope, '--type', 'allow', 'change', $pattern, $replacement]);
+    $result = skill_context_run(['skill', '--scope', $scope, '--type', $type, 'change', $pattern, $replacement]);
 } elseif ($action === 'clear') {
     $result = skill_context_run(['skill', '--scope', $scope, '--type', 'allow', 'clear']);
 } elseif ($action === 'delete') {

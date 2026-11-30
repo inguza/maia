@@ -115,6 +115,9 @@ forget_entries() {
     # For file matching
     local i
     for i in "${!patterns[@]}"; do
+	if line_is_comment "${patterns[i]}"; then
+	    continue
+	fi
 	if [[ -n "${patterns[i]}" && "${patterns[i]}" != *[\*\?\[]* ]]; then
 	    local relative_path
             local pattern_file="${patterns[i]}"
@@ -143,7 +146,15 @@ forget_entries() {
         while IFS= read -r line || [[ -n "$line" ]]; do
 	    line="$(strip_cr "$line")"
             if line_is_comment "$line"; then
-                printf '%s\n' "$line" >> "$tmp"
+                local keep_comment=true
+                for pat in "${patterns[@]}"; do
+                    if [[ "$line" == "$pat" ]]; then
+                        keep_comment=false
+                        matched_patterns["$pat"]=true
+                        break
+                    fi
+                done
+                [[ "$keep_comment" == true ]] && printf '%s\n' "$line" >> "$tmp"
                 continue
             fi
             local match_line="$(line_entry_value "$line")"
@@ -305,7 +316,6 @@ handle_file_command() {
                 while IFS= read -r line || [[ -n "$line" ]]; do
 		    line="$(strip_cr "$line")"
                     [[ -z "$line" ]] && continue
-                    line_is_comment "$line" && continue
                     seen["$line"]=1
                 done < "$fs"
             done

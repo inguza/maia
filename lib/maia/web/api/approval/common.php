@@ -63,11 +63,15 @@ function approval_api_validate_rule(string $rule, string $type = 'file'): string
     if ($rule === '' || strpos($rule, "\0") !== false || str_contains($rule, "\n") || str_contains($rule, "\r")) {
         approval_api_error(400, 'Enter one non-empty approval entry on a single line.');
     }
+    if (preg_match('/^\s*#/', $rule) === 1) {
+        return $rule;
+    }
+    $activeRule = preg_match('/^!\s+(.+)$/D', $rule, $matches) === 1 ? $matches[1] : $rule;
     if ($type === 'file') {
-        if (!preg_match('/^(.+):([^:]+)$/D', $rule)) {
+        if (!preg_match('/^(.+):([^:]+)$/D', $activeRule)) {
             approval_api_error(400, 'Enter a file rule in path-pattern:action form.');
         }
-        $action = substr($rule, strrpos($rule, ':') + 1);
+        $action = substr($activeRule, strrpos($activeRule, ':') + 1);
         if (!in_array($action, ['append', 'create', 'change', 'delete', 'write'], true)) {
             approval_api_error(400, "Unknown file approval action '$action'. Valid actions: append, create, change, delete, write.");
         }

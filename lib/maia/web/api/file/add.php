@@ -29,6 +29,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'POST') !== 'POST') {
 }
 
 $path = trim((string) (file_get_contents('php://input') ?: ''));
+$disabled = preg_match('/^!\\s+/', $path) === 1;
+if ($disabled) {
+    $path = preg_replace('/^!\\s+/', '', $path);
+}
 if ($path === '') {
     files_add_error(400, 'A file path is required.');
 }
@@ -105,8 +109,9 @@ if ($hasGlob) {
         if ($resolvedMatch !== $workspaceRoot && !str_starts_with($resolvedMatch, $rootPrefix)) {
             files_add_error(400, 'The file pattern matched a path outside the workspace root.');
         }
-        $relativePaths[] = str_replace(DIRECTORY_SEPARATOR, '/', substr($resolvedMatch, strlen($rootPrefix))) . $metadataSuffix;
-        $addPaths[] = $resolvedMatch . $metadataSuffix;
+        $relative = str_replace(DIRECTORY_SEPARATOR, '/', substr($resolvedMatch, strlen($rootPrefix))) . $metadataSuffix;
+        $relativePaths[] = $relative;
+        $addPaths[] = ($disabled ? '! ' : '') . $resolvedMatch . $metadataSuffix;
     }
 
     if ($addPaths === []) {
@@ -128,7 +133,7 @@ if ($hasGlob) {
         !str_starts_with($boundaryPath, $rootPrefix)) {
         files_add_error(400, 'The file is outside the workspace root.');
     }
-    $addPaths = [$path];
+    $addPaths = [($disabled ? '! ' : '') . $path];
     $relativePaths = [$path];
 }
 

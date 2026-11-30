@@ -62,10 +62,10 @@ if ($method === 'POST') {
     if ($action === 'refresh') {
         $arguments = ['tool', '--scope', $scope, 'refresh'];
     } elseif ($action === 'change') {
-        $pattern = trim((string) ($input['pattern'] ?? ''));
-        $replacement = trim((string) ($input['replacement'] ?? ''));
+        $pattern = (string) ($input['pattern'] ?? '');
+        $replacement = (string) ($input['replacement'] ?? '');
         foreach ([$pattern, $replacement] as $value) {
-            if ($value === '' || str_contains($value, "\0") || str_contains($value, "\n") || str_contains($value, "\r")) {
+            if (trim($value) === '' || str_contains($value, "\0") || str_contains($value, "\n") || str_contains($value, "\r")) {
                 tool_context_error(400, 'Both the existing and replacement tool patterns are required.');
             }
         }
@@ -87,7 +87,7 @@ if ($patternsResult['status'] !== 0) {
 $patterns = [];
 foreach (preg_split('/\R/', $patternsResult['output']) as $line) {
     $line = rtrim($line, "\r");
-    if ($line !== '' && !preg_match('/^\s*#/', $line)) {
+    if (trim($line) !== '') {
         $patterns[] = $line;
     }
 }
