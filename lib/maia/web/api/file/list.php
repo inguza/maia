@@ -87,6 +87,7 @@ foreach ($files as $file) {
     if ($comment) {
         $entries[] = [
             'path' => $path,
+            'sourceLine' => $file,
             'comment' => true,
             'disabled' => false,
             'sizeBytes' => null,
@@ -104,6 +105,7 @@ foreach ($files as $file) {
     $size = $resolved !== false && is_file($resolved) ? @filesize($resolved) : false;
     $entries[] = [
         'path' => $path,
+        'sourceLine' => $file,
         'comment' => false,
         'disabled' => $disabled,
         'sizeBytes' => $size === false ? null : $size,

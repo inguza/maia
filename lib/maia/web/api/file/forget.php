@@ -68,6 +68,39 @@ if ($status !== 0) {
     files_remove_error(502, trim($error) ?: trim($output) ?: 'Unable to forget the file.');
 }
 
+// A disabled source line is an exact entry identity, not a path pattern. The
+// CLI reports unmatched patterns as warnings with status 0, so verify removal
+// before the UI proceeds to add the enabled replacement.
+if (preg_match('/^!\\s+/', $entry) === 1) {
+    $verify = proc_open(
+        [maia_binary(), 'file', 'list', '--raw'],
+        [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ],
+        $verifyPipes,
+        $workspaceRoot ?: null,
+        maia_environment()
+    );
+    if (!is_resource($verify)) {
+        files_remove_error(500, 'Unable to verify the disabled file entry was removed.');
+    }
+    fclose($verifyPipes[0]);
+    $remaining = (string) stream_get_contents($verifyPipes[1]);
+    fclose($verifyPipes[1]);
+    $verifyError = (string) stream_get_contents($verifyPipes[2]);
+    fclose($verifyPipes[2]);
+    $verifyStatus = proc_close($verify);
+    if ($verifyStatus !== 0) {
+        files_remove_error(502, trim($verifyError) ?: 'Unable to verify the disabled file entry was removed.');
+    }
+    $remainingLines = array_map(static fn (string $line): string => rtrim($line, "\r"), preg_split('/\\R/', $remaining));
+    if (in_array($entry, $remainingLines, true)) {
+        files_remove_error(409, 'The disabled file entry was not removed; no replacement was added.');
+    }
+}
+
 echo json_encode([
     'ok' => true,
     'path' => $entry,
