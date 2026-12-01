@@ -551,6 +551,9 @@ Alias /somelocation /path/to/lib/maia/web
 
 ```text
 Alias /somelocation /path/to/lib/maia/web
+<Proxy "fcgi://localhost/">
+    ProxySet flushpackets=on
+</Proxy>
 <Location /somelocation>
     Require all granted
 </Location>
