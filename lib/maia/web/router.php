@@ -167,6 +167,7 @@ $routes = [
     '/api/send' => __DIR__ . '/api/send.php',
     '/api/history/show' => __DIR__ . '/api/history/show.php',
     '/api/history/action' => __DIR__ . '/api/history/action.php',
+    '/api/history/run' => __DIR__ . '/api/history/run.php',
     '/api/session/list' => __DIR__ . '/api/session/list.php',
     '/api/session/groups' => __DIR__ . '/api/session/groups.php',
     '/api/session/lock-status' => __DIR__ . '/api/session/lock-status.php',

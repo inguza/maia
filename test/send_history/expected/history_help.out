@@ -45,6 +45,9 @@ COMMANDS
   replace <index>
     Replace the content of one history entry. Replacement content is read from stdin.
 
+  run <tool-call-id>
+    Run a saved tool call again and replace its matching tool result.
+
   prune [role-option] [--reduce|--edit|--cut] [<role range>...]
     Prune history entries by role and mode.
 

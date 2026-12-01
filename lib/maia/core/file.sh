@@ -118,11 +118,32 @@ forget_entries() {
 	if line_is_comment "${patterns[i]}"; then
 	    continue
 	fi
+        if line_is_disabled "${patterns[i]}"; then
+            # The GUI sends the exact disabled source line. Preserve it as-is
+            # when it exists so path normalization cannot redirect the request
+            # to an active entry with the same underlying path.
+            local source_file source_line exact_disabled_line=false
+            for source_file in "${FILESET_FILES[@]}"; do
+                while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+                    source_line="$(strip_cr "$source_line")"
+                    if [[ "$source_line" == "${patterns[i]}" ]]; then
+                        exact_disabled_line=true
+                        break
+                    fi
+                done < "$source_file"
+                [[ "$exact_disabled_line" == true ]] && break
+            done
+            [[ "$exact_disabled_line" == true ]] && continue
+        fi
 	if [[ -n "${patterns[i]}" && "${patterns[i]}" != *[\*\?\[]* ]]; then
-	    local relative_path
+            local relative_path
             local pattern_file="${patterns[i]}"
             local pattern_suffix=""
-            pattern_file="$(line_entry_value "$pattern_file")"
+            local disabled_prefix=""
+            if line_is_disabled "$pattern_file"; then
+                disabled_prefix="! "
+                pattern_file="$(line_entry_value "$pattern_file")"
+            fi
             if [[ "$pattern_file" == *'|'* ]]; then
                 pattern_suffix="|${pattern_file#*|}"
                 pattern_file="${pattern_file%%|*}"
@@ -132,7 +153,7 @@ forget_entries() {
                 pattern_file="${pattern_file%%:*}"
             fi
             if relative_path=$(realpath --relative-to="$ws_root" "$pattern_file" 2>/dev/null); then
-		patterns[i]="${relative_path}${pattern_suffix}"
+                patterns[i]="${disabled_prefix}${relative_path}${pattern_suffix}"
             fi
 	fi
     done
@@ -160,6 +181,14 @@ forget_entries() {
             local match_line="$(line_entry_value "$line")"
             local keep=true
             for pat in "${patterns[@]}"; do
+                # A disabled source line targets disabled entries only; do not
+                # strip its marker and accidentally remove the active entry.
+                if line_is_disabled "$pat"; then
+                    [[ "$line" == "$pat" ]] || continue
+                    keep=false
+                    matched_patterns["$pat"]=true
+                    break
+                fi
 		# A pattern must have # in it to remove a resource
 		[[ "$pat" != *'#'* && "$line" == *'#'* ]] && continue
 		if [[ "$pat" == *'|'* || "$pat" == *:* ]]; then

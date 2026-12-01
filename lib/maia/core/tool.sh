@@ -515,12 +515,17 @@ handle_tool_command() {
 	    fi
 	    ;;
 	run)
+	    local raw_output=false
+	    if [[ "${1:-}" == "--raw" ]]; then
+		raw_output=true
+		shift
+	    fi
 	    if [[ $# -lt 1 ]]; then
-		die "Usage: maia tool run <toolname> [jsonargs]"
+		die "Usage: maia tool run [--raw] <toolname> [jsonargs]"
 	    fi
 	    local func_name="$1"
-	    local func_args="$2"
-	    shift 2
+	    local func_args="${2:-}"
+	    if [[ $# -ge 2 ]]; then shift 2; else shift; fi
 	    local tool_tmp_dir="$(mktemp -d)"
 	    trap 'cleanup_tools "$tool_tmp_dir"' INT TERM
 
@@ -554,12 +559,16 @@ handle_tool_command() {
 
 "
 		fi
-		echo "----------------- Tool output $id start ------------------------------------"
+		if [[ "$raw_output" == false ]] ; then
+		    echo "----------------- Tool output $id start ------------------------------------"
+		fi
 		if [[ -n "$exitinfo" ]] ; then
 		    echo "$exitinfo"
 		fi
 		read_file_by_line "$tool_tmp_dir/$id.output"
-		echo "----------------- Tool output $id end --------------------------------------"
+		if [[ "$raw_output" == false ]] ; then
+		    echo "----------------- Tool output $id end --------------------------------------"
+		fi
 	    fi
 	    trap - INT TERM
 	    rm -Rf "$tool_tmp_dir"
@@ -644,8 +653,9 @@ COMMANDS
   change <existing-line> <new-line>
       Replace one exact allowed-tool entry. Both lines must be quoted if they contain spaces.
 
-  run <toolname> [argumentsjsonstring]
-      Run a tool directly. The result is not recorded in the conversation history.
+  run [--raw] <toolname> [argumentsjsonstring]
+      Run a tool directly. --raw prints only the tool output without CLI framing.
+      The result is not recorded in the conversation history.
       Note that the tool is run detached from stdin and stdout just as when run normally.
 
   clear

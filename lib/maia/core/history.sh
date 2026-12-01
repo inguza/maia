@@ -55,6 +55,9 @@ COMMANDS
   replace <index>
     Replace the content of one history entry. Replacement content is read from stdin.
 
+  run <tool-call-id>
+    Run a saved tool call again and replace its matching tool result.
+
   prune [role-option] [--reduce|--edit|--cut] [<role range>...]
     Prune history entries by role and mode.
 
@@ -438,6 +441,120 @@ history_restore_range() {
         "${jq_add_indexes} | ${restore_filter} | map(del(.index, .user_index, .assistant_index, .tool_index, .reasoning_index))" || status=$?
     release_lock "${history_file}.lock"
     return "$status"
+}
+
+history_run_tool() {
+    local history_file="$1" call_id="$2"
+    if [[ -z "$call_id" || "$call_id" == *$'\n'* || "$call_id" == *$'\r'* ]]; then
+        warn "A valid tool-call ID is required."
+        return 1
+    fi
+
+    local call_record result_count
+    acquire_lock "${history_file}.lock" ""
+    if ! call_record="$(jq -c --arg id "$call_id" '
+        . as $messages
+        | [ $messages[]
+            | select(.role == "assistant" and .hidden != true and .call_pruned != true)
+            | .tool_calls[]?
+            | select(.id == $id and .call_pruned != true)
+            | {name: .function.name, arguments: .function.arguments}
+          ]
+        | if length == 1 then .[0] else empty end
+    ' "$history_file")"; then
+        release_lock "${history_file}.lock"
+        warn "Unable to read history."
+        return 1
+    fi
+    if [[ -z "$call_record" ]]; then
+        release_lock "${history_file}.lock"
+        warn "No unique, unpruned assistant tool call found for '$call_id'."
+        return 1
+    fi
+    result_count="$(jq --arg id "$call_id" '[.[] | select(.role == "tool" and .tool_call_id == $id)] | length' "$history_file")" || {
+        release_lock "${history_file}.lock"
+        warn "Unable to read tool result from history."
+        return 1
+    }
+    if [[ "$result_count" != "1" ]]; then
+        release_lock "${history_file}.lock"
+        warn "Expected exactly one matching tool result for '$call_id'."
+        return 1
+    fi
+
+    local func_name func_args
+    func_name="$(jq -r '.name // empty' <<<"$call_record")"
+    func_args=''
+    IFS= read -r -d '' func_args < <(jq -j '.arguments // empty' <<<"$call_record") || true
+    if [[ -z "$func_name" || -z "$func_args" || "$func_args" == "<<Pruned>>" ]] ||
+       ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$func_args"; then
+        release_lock "${history_file}.lock"
+        warn "The saved tool name or arguments are missing or pruned; refusing to run it."
+        return 1
+    fi
+    release_lock "${history_file}.lock"
+
+    local output_file output_b64 run_command
+    output_file="$(mktemp)"
+    run_command="${MAIA_BIN:-$0}"
+    if ! "$run_command" tool run --raw "$func_name" "$func_args" >"$output_file"; then
+        rm -f "$output_file"
+        warn "Unable to rerun tool '$func_name'."
+        return 1
+    fi
+    output_b64="$(base64 <"$output_file" | tr -d '\r\n')"
+
+    # Reacquire the history lock only for the commit. Verify the saved call and
+    # result still exist unchanged before replacing the result by stable call ID.
+    acquire_lock "${history_file}.lock" ""
+    local still_matches
+    if ! still_matches="$(jq --arg id "$call_id" --arg name "$func_name" --arg arguments "$func_args" '
+        . as $messages
+        | {
+            calls: [ $messages[]
+                | select(.role == "assistant" and .hidden != true and .call_pruned != true)
+                | .tool_calls[]?
+                | select(.id == $id and .function.name == $name
+                         and .function.arguments == $arguments)
+              ],
+            results: [ $messages[] | select(.role == "tool" and .tool_call_id == $id) ]
+          }
+        | (.calls | length) == 1 and (.results | length) == 1
+    ' "$history_file")"; then
+        release_lock "${history_file}.lock"
+        rm -f "$output_file"
+        warn "Unable to verify the saved tool call after execution."
+        return 1
+    fi
+    if [[ "$still_matches" != "true" ]]; then
+        release_lock "${history_file}.lock"
+        rm -f "$output_file"
+        warn "History changed while the tool was running; its result was not replaced."
+        return 1
+    fi
+
+    local update_status=0
+    json_modify "$history_file" --arg id "$call_id" --arg output_b64 "$output_b64" '
+        map(
+            if .role == "tool" and .tool_call_id == $id then
+                (if has("backup") then . else
+                    .backup = ({ }
+                        + (if has("content") then {content: .content} else {} end)
+                        + (if has("tool_calls") then {tool_calls: .tool_calls} else {} end)
+                        + (if has("data") then {data: .data} else {} end))
+                 end)
+                | .content = ($output_b64 | @base64d)
+            else . end
+        )
+    ' || update_status=$?
+    release_lock "${history_file}.lock"
+    if (( update_status != 0 )); then
+        rm -f "$output_file"
+        warn "Unable to update the matching tool result in history."
+        return "$update_status"
+    fi
+    cat "$output_file"
+    rm -f "$output_file"
 }
 
 history_prune() {
@@ -931,6 +1048,12 @@ handle_history_command() {
 	    [[ $# -le 1 ]] || die "Usage: maia history $flag_action [<range>]"
 	    if ! history_update_flag_range "$history_file" "$flag_action" "${1:-}"; then return 1; fi
 	    info "History entries updated for '$flag_action' in range '${1:-all}'."
+	    ;;
+
+	run)
+	    shift
+	    [[ $# -eq 1 ]] || die "Usage: maia history run <tool-call-id>"
+	    history_run_tool "$history_file" "$1"
 	    ;;
 
 	restore)
