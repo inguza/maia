@@ -91,6 +91,22 @@ run_config_cmd "default_set_empty_value" agent_session_prefix ""
 
 run_config_cmd "show_credentials" --type credentials show
 
+# Home and user scopes may share the same physical directory. Their writes
+# then target the same file, so changing one scope must not emit a shadowing warning.
+SAVED_HOME="$HOME"
+SAVED_MAIA_HOME="${MAIA_HOME-}"
+MAIA_HOME_WAS_SET="${MAIA_HOME+x}"
+export HOME="$XMAIA_HOME"
+export MAIA_HOME="$XMAIA_HOME"
+run_config_cmd "same_scope_set_valid_key" --scope home set max_output_tokens 123
+run_config_cmd "same_scope_unset_valid_key" --scope user unset max_output_tokens
+export HOME="$SAVED_HOME"
+if [[ "$MAIA_HOME_WAS_SET" == x ]]; then
+    export MAIA_HOME="$SAVED_MAIA_HOME"
+else
+    unset MAIA_HOME
+fi
+
 # Cleanup
 cleanup_maia_home
 common_cleanup_output_dir

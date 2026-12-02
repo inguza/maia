@@ -172,6 +172,16 @@ is_scope_higher() {
     (( ia < ib ))
 }
 
+# Scopes can resolve to the same directory (for example, home and user when
+# MAIA_HOME and HOME point to the same location). In that case a shadowing
+# warning is misleading because both scopes edit the same configuration file.
+scope_storage_is_same() {
+    local a="$1" b="$2"
+    [[ -v SCOPE_DIR[$a] && -v SCOPE_DIR[$b] ]] || return 1
+    [[ "${SCOPE_DIR[$a]}" == "${SCOPE_DIR[$b]}" ]] && return 0
+    [[ -d "${SCOPE_DIR[$a]}" && -d "${SCOPE_DIR[$b]}" && "${SCOPE_DIR[$a]}" -ef "${SCOPE_DIR[$b]}" ]]
+}
+
 handle_config_command() {
     # If requesting help
     [[ "$1" =~ ^-h|--help$ ]] && config_usage
@@ -365,7 +375,7 @@ handle_config_command() {
 	    # If there exists a higher-priority scope that defines this key than the target,
 	    # warn the user that changing target_scope will not affect the effective value.
 	    local highest_now=$(find_highest_scope_with_key "$name")
-	    if [[ -n "$highest_now" ]] && is_scope_higher "$highest_now" "$target_scope" ; then
+	    if [[ -n "$highest_now" ]] && is_scope_higher "$highest_now" "$target_scope" && ! scope_storage_is_same "$highest_now" "$target_scope"; then
 		warn "Note: Effective value for '$name' comes from scope '$highest_now'. Changing '$name' in scope '$target_scope' will not affect the effective value."
 	    fi
 
@@ -399,7 +409,7 @@ handle_config_command() {
 	    # warn the user that unsetting target_scope will not affect the effective value.
 	    local highest_now
 	    highest_now=$(find_highest_scope_with_key "$name")
-	    if [[ -n "$highest_now" ]] && is_scope_higher "$highest_now" "$target_scope" ; then
+	    if [[ -n "$highest_now" ]] && is_scope_higher "$highest_now" "$target_scope" && ! scope_storage_is_same "$highest_now" "$target_scope"; then
 		warn "Note: Effective value for '$name' comes from scope '$highest_now'. Unsetting '$name' in scope '$target_scope' will not affect the effective value."
 	    fi
 
@@ -439,7 +449,7 @@ handle_config_command() {
 		# Warn if a higher-priority scope currently defines the key
 		local highest_now
 		highest_now=$(find_highest_scope_with_key "$name")
-		if [[ -n "$highest_now" ]] && is_scope_higher "$highest_now" "$target_scope" ; then
+		if [[ -n "$highest_now" ]] && is_scope_higher "$highest_now" "$target_scope" && ! scope_storage_is_same "$highest_now" "$target_scope"; then
 		    warn "Note: Effective value for '$name' comes from scope '$highest_now'. Changing '$name' in scope '$target_scope' will not affect the effective value."
 		fi
 
