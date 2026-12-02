@@ -31,6 +31,7 @@
             <?= $page->renderComponent('skills') ?>
             <?= $page->renderComponent('tools') ?>
             <?= $page->renderComponent('instructions') ?>
+            <?= $page->renderComponent('approvals') ?>
         </div>
         <p id="home-error" class="error" role="alert" hidden></p>
     </main>
