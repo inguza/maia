@@ -24,6 +24,9 @@
 <div class="panel-actions">
     <button id="approval-clear" type="button" title="Clear rules in this scope; inherited rules will be masked.">Clear</button>
     <button id="approval-delete" type="button" title="Delete rules in this scope; inherited rules will apply." hidden>Delete</button>
+    <label><input id="approval-select-all" type="checkbox"> Select all</label>
+    <button id="approval-enable-selected" type="button" hidden>Enable selected</button>
+    <button id="approval-disable-selected" type="button" hidden>Disable selected</button>
     <button id="approval-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
 </div>
 <p id="approvals-status" class="status" role="status" aria-live="polite"></p>

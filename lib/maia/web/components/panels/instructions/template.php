@@ -19,6 +19,9 @@
 <div class="panel-actions">
     <button id="instruction-clear" type="button" title="Clear selections in this scope; inherited selections will be masked.">Clear</button>
     <button id="instruction-delete" type="button" title="Delete selections in this scope; inherited selections will apply." hidden>Delete</button>
+    <label><input id="instruction-select-all" type="checkbox"> Select all</label>
+    <button id="instruction-enable-selected" type="button" hidden>Enable selected</button>
+    <button id="instruction-disable-selected" type="button" hidden>Disable selected</button>
     <button id="instruction-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
 </div>
 <p id="instructions-status" class="status" role="status" aria-live="polite"></p>

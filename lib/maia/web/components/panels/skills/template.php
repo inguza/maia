@@ -22,6 +22,9 @@
     <button id="skill-delete" type="button"
             title="Remove the skill settings for this scope; MAIA will use settings from another scope if available."
             aria-label="Remove the skill settings for this scope; MAIA will use settings from another scope if available." hidden>Delete</button>
+    <label><input id="skill-select-all" type="checkbox"> Select all</label>
+    <button id="skill-enable-selected" type="button" hidden>Enable selected</button>
+    <button id="skill-disable-selected" type="button" hidden>Disable selected</button>
     <button id="skill-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
 </div>
 <p id="skills-status" class="status" role="status" aria-live="polite"></p>

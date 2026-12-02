@@ -20,6 +20,9 @@
 <div class="panel-actions">
     <button id="tool-clear" type="button">Clear</button>
     <button id="tool-delete" type="button" hidden>Delete</button>
+    <label><input id="tool-select-all" type="checkbox"> Select all</label>
+    <button id="tool-enable-selected" type="button" hidden>Enable selected</button>
+    <button id="tool-disable-selected" type="button" hidden>Disable selected</button>
     <button id="tool-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
 </div>
 <p id="tools-status" class="status" role="status" aria-live="polite"></p>
