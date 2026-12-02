@@ -14,12 +14,19 @@
     flex: 1; min-width: 0; overflow-wrap: anywhere;
 }
 .item-list li > .item-selector { flex: 0 0 auto; }
-.available-resources-list {
-    align-items: center; column-gap: .75rem; display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content max-content; row-gap: .2rem;
+.available-list {
+    display: grid; grid-template-columns: minmax(0, 1fr) max-content;
+    list-style: none; margin: 0; padding: 0; row-gap: .2rem;
 }
-.available-resources-list li { display: contents; }
-.available-resources-list li > * { min-width: 0; padding: .2rem 0; }
+.available-list li {
+    align-items: center; column-gap: .75rem; display: grid; grid-column: 1 / -1;
+    grid-template-columns: inherit; min-width: 0; padding: .2rem .4rem;
+}
+.available-list li:nth-child(even) { background: color-mix(in srgb, CanvasText 3%, Canvas); }
+.available-list li > * { min-width: 0; }
+.available-resources-list {
+    grid-template-columns: minmax(0, 1fr) max-content max-content;
+}
 .available-list .available-resource-heading { color: #6b7280; font-size: .8rem; font-weight: 600; }
 .available-list .available-resource-name { overflow-wrap: anywhere; }
 .available-list .available-resource-effects { white-space: nowrap; }
