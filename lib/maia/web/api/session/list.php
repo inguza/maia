@@ -40,17 +40,21 @@ if (session_status() === PHP_SESSION_ACTIVE) {
 
 $sessions = maia_sessions();
 $home = maia_home_dir();
+$isSidebarRequest = (string) ($_GET['sidebar'] ?? '') === '1';
+// The sidebar only needs workspace metadata when policy requires filtering.
+// Other API consumers continue receiving each session's workspace field.
+$readWorkspaceMetadata = !$isSidebarRequest || !maia_policy_bool('allow_external_workspaces');
 $items = [];
 foreach ($sessions as $name) {
     $workspace = '';
-    if ($home !== null && $home !== '') {
+    if ($readWorkspaceMetadata && $home !== null && $home !== '') {
         $metadata = $home . DIRECTORY_SEPARATOR . 'sessions' . DIRECTORY_SEPARATOR
             . $name . DIRECTORY_SEPARATOR . 'session.myl';
         $workspace = myl_get($metadata, 'workspace') ?? '';
     }
     // Sessions tied to a workspace the GUI policy disallows are omitted from
     // the API response, not merely hidden in the sidebar.
-    if ($workspace !== '' && !maia_workspace_is_usable($workspace)) {
+    if ($readWorkspaceMetadata && $workspace !== '' && !maia_workspace_is_usable($workspace)) {
         continue;
     }
     $items[] = ['name' => $name, 'workspace' => $workspace];

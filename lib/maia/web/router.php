@@ -181,6 +181,7 @@ $routes = [
     '/api/session/usage' => __DIR__ . '/api/session/usage.php',
     '/api/home/usage' => __DIR__ . '/api/home/usage.php',
     '/api/session/input-count' => __DIR__ . '/api/session/input-count.php',
+    '/api/workspace/list' => __DIR__ . '/api/workspace/list.php',
     '/api/workspace/create' => __DIR__ . '/api/workspace/create.php',
     '/api/workspace/delete' => __DIR__ . '/api/workspace/delete.php',
     '/api/workspace/settings' => __DIR__ . '/api/workspace/settings.php',
