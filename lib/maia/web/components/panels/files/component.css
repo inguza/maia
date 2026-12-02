@@ -23,6 +23,7 @@
 .known-files-list li .known-files-selector { flex: 0 0 auto; height: 1rem; margin: 0 .1rem 0 0; width: 1rem; }
 .known-files-list li .known-files-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .known-files-list li.is-inactive .known-files-path { color: GrayText; }
+.known-files-list li .known-files-comment-status { color: GrayText; flex: 0 0 auto; font-size: .85em; }
 .known-files-list .item-edit-input { flex: 1; min-width: 0; width: 100%; padding: .35rem .45rem; }
 .known-files-list li .known-files-size { color: #6b7280; flex: 0 0 auto; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .known-files-list li button { flex: 0 0 auto; margin: 0; padding: .2rem .45rem; }
