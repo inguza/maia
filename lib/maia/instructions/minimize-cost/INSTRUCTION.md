@@ -22,6 +22,13 @@ important to guard the tool output so only the most necessary information is col
 It can even be beneficial to check the amount of tool output prior to collecting
 it.
 
+You can also see that minimizing the previous history is also important. This can be
+done by forgetting things. You can forget previous tool calls with `history-prune-tools`
+and you can forget other context with `*-forget` tools.
+But only forget things that are no longer relevant otherwise you may hallucinate
+or you need to load it again causing one more request. You can of course temporarily
+forget things that are not relevant for the task at hand and then memorize it again later.
+
 Where:
 - I[i] is the input cost of request i, consisting of previous history H[0],
   user input U[i], and tool feedback T[i][j] from previous requests.
