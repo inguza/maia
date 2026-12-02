@@ -1,2 +1,3 @@
   file <MAIA_ROOT>/lib/maia/instructions/file/INSTRUCTION.md
+  minimize-cost <MAIA_ROOT>/lib/maia/instructions/minimize-cost/INSTRUCTION.md
   pruning <MAIA_ROOT>/lib/maia/instructions/pruning/INSTRUCTION.md
