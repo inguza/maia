@@ -353,6 +353,19 @@ EOF
     exit 0
 }
 
+copy_over_skill(){
+    local scope="$1"
+    local prompt_type="$2"
+    local filepath="$3"
+    copy_over "$scope" "$prompt_type" "$filepath"
+    # Allow-list edits also normalize the memory file below. Seed
+    # it from this scope's inheritance chain first so that adding
+    # an allowed skill does not mask inherited memory entries.
+    if [[ "$prompt_type" == "skillset" ]]; then
+        copy_over "$scope" "skillsetcontext" "$skillset_context_file"
+    fi
+}
+
 handle_skill_command() {
     [[ "$1" =~ ^-h|--help$ ]] && skill_usage
     [[ "$2" =~ ^-h|--help$ ]] && skill_usage
@@ -464,7 +477,7 @@ handle_skill_command() {
             fi
 	    if [[ "$subcmd" != "replace" ]] ; then
 		mkdir -p "${SCOPE_DIR[$scope]}"
-		copy_over "$scope" "$prompt_type" "$filepath"
+		copy_over_skill "$scope" "$prompt_type" "$filepath"
 	    fi
 	    if [[ "$subcmd" == "allow" ]] ; then
 		subcmd="append"
@@ -472,11 +485,11 @@ handle_skill_command() {
 	    ;;
 	forget|change|edit)
 	    mkdir -p "${SCOPE_DIR[$scope]}"
-	    copy_over "$scope" "$prompt_type" "$filepath"
+	    copy_over_skill "$scope" "$prompt_type" "$filepath"
 	    ;;
 	disable|restrict)
 	    mkdir -p "${SCOPE_DIR[$scope]}"
-	    copy_over "$scope" "$prompt_type" "$filepath"
+	    copy_over_skill "$scope" "$prompt_type" "$filepath"
 	    ;;
 	clear|clearnonotice)
             mkdir -p "${SCOPE_DIR[$scope]}"
