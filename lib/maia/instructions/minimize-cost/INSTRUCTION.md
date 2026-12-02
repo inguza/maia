@@ -25,7 +25,7 @@ it.
 Where:
 - I[i] is the input cost of request i, consisting of previous history H[0],
   user input U[i], and tool feedback T[i][j] from previous requests.
-- Previous history is all previous user input, generated output, and tool feedback.
+- Previous history is all previous user input, known files, generated output, and tool feedback.
 - O[i] is the output cost of request i, including text, reasoning, and tool calls.
 - i is the index of the request and ranges from 0..(K-1).
 - j[i] is the tool call index within request i.
