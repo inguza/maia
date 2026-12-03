@@ -602,12 +602,19 @@ handle_skill_command() {
 	    prompt_for_scope "$scope" "skillsetcontext" "gen"
             ;;
 	delete)
+	    # Delete only the selected layer. Allow and memory are independent
+	    # definitions; removing one must not erase the other.
 	    handle_text_file_command "$filepath" "$subcmd" "$@"
 	    deduplicate_files "$filepath"
-	    handle_text_file_command "$skillset_context_file" delete #> /dev/null 2>&1
-	    refresh_allowed_skillset_file "$scope" "$skillset_file"
-	    refresh_allowed_skillset_context_file "$scope" "$skillset_context_file"
-	    ;;
+	    if [[ "$prompt_type" == "skillset" ]]; then
+		refresh_allowed_skillset_file "$scope" "$skillset_file"
+		expand_allowed_skillset_context_file "$scope" "$(file_for_scope "$scope" "skillset.txt")" "$skillset_context_file"
+		deduplicate_files "$skillset_context_file"
+		refresh_allowed_skillset_context_file "$scope" "$skillset_context_file"
+	    else
+		refresh_allowed_skillset_context_file "$scope" "$skillset_context_file"
+	    fi
+	    ;; 
         append|allow|edit|change|replace|clear|clearnonotice)
 	    # seed on first append
 	    if [[ "$subcmd" == "allow" ]] ; then
@@ -649,14 +656,22 @@ handle_skill_command() {
             if [[ $# -lt 1 ]]; then
                 die "Usage: maia skill forget <skillname>..."
             fi
-            # Remove from loaded context
+            # Remove both exact stored patterns and skills expanded from the
+            # supplied wildcards. Exact matching also lets callers remove a
+            # disabled/comment pattern which does not expand to a skill name.
             local tmpfile="$(mktemp)"
-	    local tmppatternsfile="$(mktemp)"
-	    expand_skill_wildcards "$@" > "$tmppatternsfile"
-            grep -vxF -f "$tmppatternsfile" "$skillset_context_file" > "$tmpfile"
-	    rm -f "$tmppatternsfile"
+            local -a forget_patterns=("$@") forget_matches=()
+            mapfile -t forget_matches < <(expand_skill_wildcards "${forget_patterns[@]}")
+            local current remove pattern
+            while IFS= read -r current || [[ -n "$current" ]]; do
+                remove=false
+                for pattern in "${forget_patterns[@]}" "${forget_matches[@]}"; do
+                    [[ "$current" == "$pattern" ]] && remove=true
+                done
+                [[ "$remove" == true ]] || printf '%s\n' "$current" >> "$tmpfile"
+            done < "$skillset_context_file"
             mv "$tmpfile" "$skillset_context_file"
-	    refresh_allowed_skillset_context_file "$scope" "$skillset_context_file"
+            refresh_allowed_skillset_context_file "$scope" "$skillset_context_file"
             ;;
         *)
             die "Unknown skill subcommand: $subcmd"

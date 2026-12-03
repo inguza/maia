@@ -11,27 +11,50 @@
     <button id="instructions-refresh" class="small-action" type="button" title="Refresh instructions" aria-label="Refresh instructions">&#x21BB;</button>
 </header>
 <p id="instructions-scope" class="muted">Instruction scope</p>
-<div class="inline-form">
-    <label class="visually-hidden" for="instruction-pattern">Add instruction name or pattern</label>
-    <input id="instruction-pattern" type="text" autocomplete="off" placeholder="Instruction name or pattern, e.g. coding-*">
-    <button id="instruction-pattern-add" type="button">Add</button>
-</div>
-<div class="panel-actions">
-    <button id="instruction-clear" type="button" title="Clear selections in this scope; inherited selections will be masked.">Clear</button>
-    <button id="instruction-delete" type="button" title="Delete selections in this scope; inherited selections will apply." hidden>Delete</button>
-    <label><input id="instruction-select-all" type="checkbox"> Select all</label>
-    <button id="instruction-enable-selected" type="button" hidden>Enable selected</button>
-    <button id="instruction-disable-selected" type="button" hidden>Disable selected</button>
-    <button id="instruction-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
-</div>
 <p id="instructions-status" class="status" role="status" aria-live="polite"></p>
-<ul id="instruction-pattern-list" class="item-list" aria-label="Selected instruction patterns"></ul>
+
+<section aria-labelledby="instruction-allow-heading">
+    <h3 id="instruction-allow-heading">Allow</h3>
+    <p class="muted">Allowed instruction names and descriptions may be shown to the AI. Allowing an instruction does not load its contents.</p>
+    <div class="inline-form">
+        <label class="visually-hidden" for="instruction-pattern">Add allowed instruction name or pattern</label>
+        <input id="instruction-pattern" type="text" autocomplete="off" placeholder="Instruction name or pattern, e.g. coding-*">
+        <button id="instruction-pattern-add" type="button">Add</button>
+    </div>
+    <div class="panel-actions">
+        <button id="instruction-clear" type="button" title="Set an empty allow list for this scope; inherited patterns will be masked.">Clear</button>
+        <button id="instruction-delete" type="button" title="Delete this scope's allow list; broader-scope settings will apply.">Delete</button>
+        <label><input id="instruction-select-all" type="checkbox"> Select all</label>
+        <button id="instruction-enable-selected" type="button" hidden>Enable selected</button>
+        <button id="instruction-disable-selected" type="button" hidden>Disable selected</button>
+        <button id="instruction-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
+    </div>
+    <ul id="instruction-pattern-list" class="item-list" aria-label="Allowed instruction patterns"></ul>
+</section>
+
+<section aria-labelledby="instruction-memory-heading">
+    <h3 id="instruction-memory-heading">Memory</h3>
+    <p class="muted">Memory explicitly loads the contents of allowed instructions into the AI context. Separately, an instruction can load automatically when its autoload metadata and conditions match.</p>
+    <div class="inline-form">
+        <label class="visually-hidden" for="instruction-memory-pattern">Add memory instruction name or pattern</label>
+        <input id="instruction-memory-pattern" type="text" autocomplete="off" placeholder="Allowed instruction name or pattern">
+        <button id="instruction-memory-add" type="button">Add</button>
+    </div>
+    <div class="panel-actions">
+        <button id="instruction-memory-clear" type="button" title="Set an empty memory list for this scope; inherited patterns will be masked.">Clear memory</button>
+        <button id="instruction-memory-delete" type="button" title="Delete this scope's memory list; broader-scope settings will apply.">Delete memory</button>
+    </div>
+    <ul id="instruction-memory-pattern-list" class="item-list" aria-label="Instruction memory patterns"></ul>
+</section>
+
 <details>
     <summary>Available instructions</summary>
-    <ul id="available-instructions-list" class="available-list" aria-label="Available instructions">
+    <p class="muted">Only allowed instruction names and descriptions are sent to the AI. This list is for managing instructions available on this installation.</p>
+    <ul id="available-instructions-list" class="available-list available-resources-list available-instructions-list" aria-label="Available instructions">
         <li class="available-resource-heading">
-            <span>Instruction and autoload rules</span>
-            <span>Selection</span>
+            <span class="available-resource-name">Name - Description</span>
+            <span>Allowed</span>
+            <span>In memory</span>
         </li>
     </ul>
 </details>

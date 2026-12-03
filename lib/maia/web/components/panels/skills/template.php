@@ -12,30 +12,42 @@
     <button id="skills-refresh" class="small-action" type="button" title="Refresh skills" aria-label="Refresh skills">&#x21BB;</button>
 </header>
 <p id="skills-scope" class="muted">Home skill scope</p>
-<div class="inline-form">
-    <label class="visually-hidden" for="skill-pattern">Add skill pattern</label>
-    <input id="skill-pattern" type="text" autocomplete="off" placeholder="Skill pattern, e.g. *">
-    <button id="skill-pattern-add" type="button">Add</button>
-</div>
-<div class="panel-actions">
-    <button id="skill-clear" type="button">Clear</button>
-    <button id="skill-delete" type="button"
-            title="Remove the skill settings for this scope; MAIA will use settings from another scope if available."
-            aria-label="Remove the skill settings for this scope; MAIA will use settings from another scope if available." hidden>Delete</button>
-    <label><input id="skill-select-all" type="checkbox"> Select all</label>
-    <button id="skill-enable-selected" type="button" hidden>Enable selected</button>
-    <button id="skill-disable-selected" type="button" hidden>Disable selected</button>
-    <button id="skill-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
-</div>
-<p id="skills-status" class="status" role="status" aria-live="polite"></p>
-<ul id="skill-pattern-list" class="item-list" aria-label="Allowed skill patterns"></ul>
-<details id="skill-memory-patterns-details" hidden>
-    <summary>Skill memory patterns</summary>
+<section aria-labelledby="skill-allow-heading">
+    <h3 id="skill-allow-heading">Allow</h3>
+    <p class="muted">Allowed skill names and descriptions may be shown to the AI. Allowing a skill does not load its contents.</p>
+    <div class="inline-form">
+        <label class="visually-hidden" for="skill-pattern">Add skill pattern</label>
+        <input id="skill-pattern" type="text" autocomplete="off" placeholder="Skill pattern, e.g. *">
+        <button id="skill-pattern-add" type="button">Add</button>
+    </div>
+    <div class="panel-actions">
+        <button id="skill-clear" type="button">Clear</button>
+        <button id="skill-delete" type="button" title="Delete this scope's allow list; broader-scope settings will apply." hidden>Delete</button>
+        <label><input id="skill-select-all" type="checkbox"> Select all</label>
+        <button id="skill-enable-selected" type="button" hidden>Enable selected</button>
+        <button id="skill-disable-selected" type="button" hidden>Disable selected</button>
+        <button id="skill-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
+    </div>
+    <ul id="skill-pattern-list" class="item-list" aria-label="Allowed skill patterns"></ul>
+</section>
+<section aria-labelledby="skill-memory-heading">
+    <h3 id="skill-memory-heading">Memory</h3>
+    <p class="muted">Memory explicitly loads the contents of allowed skills into the AI context.</p>
+    <div class="inline-form">
+        <label class="visually-hidden" for="skill-memory-pattern">Add memory skill name or pattern</label>
+        <input id="skill-memory-pattern" type="text" autocomplete="off" placeholder="Allowed skill name or pattern">
+        <button id="skill-memory-add" type="button">Add</button>
+    </div>
+    <div class="panel-actions">
+        <button id="skill-memory-clear" type="button" title="Set an empty memory list for this scope; inherited patterns will be masked.">Clear memory</button>
+        <button id="skill-memory-delete" type="button" title="Delete this scope's memory list; broader-scope settings will apply." hidden>Delete memory</button>
+    </div>
     <ul id="skill-memory-patterns" class="item-list" aria-label="Skill memory patterns"></ul>
-</details>
+</section>
+<p id="skills-status" class="status" role="status" aria-live="polite"></p>
 <details>
     <summary>Available skills</summary>
-    <ul id="available-skills-list" class="available-list available-resources-list" aria-label="Available skills">
+    <ul id="available-skills-list" class="available-list available-no-effect-list" aria-label="Available skills">
         <li class="available-resource-heading">
             <span class="available-resource-name">Name - Description</span>
             <span>Allowed</span>

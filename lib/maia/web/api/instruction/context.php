@@ -44,14 +44,14 @@ function instruction_context_pattern(mixed $value): string
 {
     $pattern = (string) $value;
     $trimmed = trim($pattern);
-    $rule = preg_match('/^!\s+(.+)$/D', $trimmed, $matches) === 1 ? trim($matches[1]) : $trimmed;
+    $rule = preg_match('/^!\\s+(.+)$/D', $trimmed, $matches) === 1 ? trim($matches[1]) : $trimmed;
     if ($trimmed === '' || strlen($pattern) > 200 || str_contains($pattern, "\0") || str_contains($pattern, "\n") || str_contains($pattern, "\r")) {
         instruction_context_error(400, 'Enter a valid instruction name or glob pattern.');
     }
-    if (preg_match('/^\s*#/', $pattern) === 1) {
+    if (preg_match('/^\\s*#/', $pattern) === 1) {
         return $pattern;
     }
-    if (!preg_match('/^[A-Za-z0-9_.%+*?@!()|\[\]-]+$/D', $rule)) {
+    if (!preg_match('/^[A-Za-z0-9_.%+*?@!()|\\[\\]-]+$/D', $rule)) {
         instruction_context_error(400, 'Enter a valid instruction name or glob pattern.');
     }
     return $pattern;
@@ -60,13 +60,13 @@ function instruction_context_pattern(mixed $value): string
 function instruction_context_fields(string $file): array
 {
     $content = @file_get_contents($file);
-    if (!is_string($content) || !preg_match('/\A---[ \t]*\R(.*?)\R---(?:\R|$)/s', $content, $matches)) {
+    if (!is_string($content) || !preg_match('/\\A---[ \\t]*\\R(.*?)\\R---(?:\\R|$)/s', $content, $matches)) {
         return [];
     }
     $fields = [];
-    foreach (preg_split('/\R/', $matches[1]) as $line) {
-        if (preg_match('/^([A-Za-z0-9_-]+):\s*(.*?)\s*$/', $line, $field)) {
-            $fields[$field[1]] = trim($field[2], " \t\"'");
+    foreach (preg_split('/\\R/', $matches[1]) as $line) {
+        if (preg_match('/^([A-Za-z0-9_-]+):\\s*(.*?)\\s*$/', $line, $field)) {
+            $fields[$field[1]] = trim($field[2], " \\t\\\"'");
         }
     }
     return $fields;
@@ -84,15 +84,44 @@ if ($method === 'POST') {
         instruction_context_error(400, 'Invalid instruction operation.');
     }
     $action = (string) ($input['action'] ?? '');
-    if ($action === 'change') {
+    $type = (string) ($input['type'] ?? 'allow');
+    if (!in_array($type, ['allow', 'memory'], true)) {
+        instruction_context_error(400, 'Invalid instruction definition type.');
+    }
+
+    if ($action === 'memory') {
+        $name = trim((string) ($input['name'] ?? ''));
+        $remember = (bool) ($input['remember'] ?? false);
+        if ($name === '' || strlen($name) > 200 || !preg_match('/^[A-Za-z0-9_.%+*?@()|\\[\\]-]+$/D', $name)) {
+            instruction_context_error(400, 'Invalid instruction name.');
+        }
+        $arguments = ['instruction', '--scope', $scope, '--type', 'memory', $remember ? 'remember' : 'forget', $name];
+    } elseif ($action === 'change') {
         $old = instruction_context_pattern($input['pattern'] ?? '');
         $replacement = instruction_context_pattern($input['replacement'] ?? '');
-        $arguments = ['instruction', '--scope', $scope, 'change', $old, $replacement];
-    } elseif (in_array($action, ['append', 'disable'], true)) {
+        $arguments = ['instruction', '--scope', $scope, '--type', $type, 'change', $old, $replacement];
+    } elseif (in_array($action, ['append', 'disable', 'forget'], true)) {
         $pattern = instruction_context_pattern($input['pattern'] ?? '');
-        $arguments = ['instruction', '--scope', $scope, $action === 'append' ? 'append' : 'forget', $pattern];
-    } elseif (in_array($action, ['clear', 'delete'], true)) {
-        $arguments = ['instruction', '--scope', $scope, $action];
+        if ($action === 'disable' && $type !== 'allow') {
+            instruction_context_error(400, 'Disable is only supported for allowed instruction patterns.');
+        }
+        if ($action === 'forget' && $type !== 'memory') {
+            instruction_context_error(400, 'Forget is only supported for instruction memory patterns.');
+        }
+        $command = $action === 'disable' ? 'disable' : ($action === 'forget' ? 'forget' : 'append');
+        $arguments = ['instruction', '--scope', $scope, '--type', $type, $command, $pattern];
+    } elseif ($action === 'clear' || $action === 'delete') {
+        $arguments = ['instruction', '--scope', $scope, '--type', $type, $action];
+    } elseif ($action === 'refresh') {
+        // A refresh means rebuild both cached instruction views for this scope.
+        foreach (['allow', 'memory'] as $refreshType) {
+            $result = instruction_context_run(['instruction', '--scope', $scope, '--type', $refreshType, 'view']);
+            if ($result['status'] !== 0) {
+                instruction_context_error(502, trim($result['error']) ?: trim($result['output']) ?: 'Unable to refresh instructions.');
+            }
+        }
+        echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+        exit;
     } else {
         instruction_context_error(400, 'Unknown instruction operation.');
     }
@@ -100,7 +129,18 @@ if ($method === 'POST') {
     if ($result['status'] !== 0) {
         instruction_context_error(502, trim($result['error']) ?: trim($result['output']) ?: 'Unable to update instructions.');
     }
-    echo json_encode(['ok' => true], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+    $response = ['ok' => true];
+    if ($action === 'memory') {
+        $updatedMemory = instruction_context_run(['instruction', '--scope', $scope, '--type', 'memory', 'view']);
+        if ($updatedMemory['status'] !== 0) {
+            instruction_context_error(502, trim($updatedMemory['error']) ?: 'Unable to refresh instruction memory.');
+        }
+        $response['memoryPatterns'] = array_values(array_unique(array_filter(
+            array_map(static fn(string $line): string => rtrim($line, "\r"), preg_split('/\\R/', $updatedMemory['output'])),
+            static fn(string $line): bool => trim($line) !== ''
+        )));
+    }
+    echo json_encode($response, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
     exit;
 }
 if ($method !== 'GET') {
@@ -108,28 +148,38 @@ if ($method !== 'GET') {
     instruction_context_error(405, 'Method not allowed.');
 }
 
-$patternResult = instruction_context_run(['instruction', '--scope', $scope, 'view']);
+$patternResult = instruction_context_run(['instruction', '--scope', $scope, '--type', 'allow', 'view']);
 if ($patternResult['status'] !== 0) {
-    instruction_context_error(502, trim($patternResult['error']) ?: 'Unable to read instruction patterns.');
+    instruction_context_error(502, trim($patternResult['error']) ?: 'Unable to read allowed instruction patterns.');
 }
 $patterns = array_values(array_unique(array_filter(
-    array_map(static fn(string $line): string => rtrim($line, "\r"), preg_split('/\R/', $patternResult['output'])),
+    array_map(static fn(string $line): string => rtrim($line, "\r"), preg_split('/\\R/', $patternResult['output'])),
     static fn(string $line): bool => trim($line) !== ''
 )));
-$scopeResult = instruction_context_run(['instruction', '--scope']);
-$effectiveScope = $scopeResult['status'] === 0 ? (trim($scopeResult['output']) ?: 'default') : 'default';
-$listResult = instruction_context_run(['instruction', 'list']);
+$memoryResult = instruction_context_run(['instruction', '--scope', $scope, '--type', 'memory', 'view']);
+if ($memoryResult['status'] !== 0) {
+    instruction_context_error(502, trim($memoryResult['error']) ?: 'Unable to read instruction memory patterns.');
+}
+$memoryPatterns = array_values(array_unique(array_filter(
+    array_map(static fn(string $line): string => rtrim($line, "\r"), preg_split('/\\R/', $memoryResult['output'])),
+    static fn(string $line): bool => trim($line) !== ''
+)));
+$expandedMemory = instruction_context_run(['instruction', '--scope', $scope, '--type', 'memory', 'view', '--expand']);
+if ($expandedMemory['status'] !== 0) {
+    instruction_context_error(502, trim($expandedMemory['error']) ?: 'Unable to expand instruction memory patterns.');
+}
+$memoryNames = array_fill_keys(array_filter(array_map('trim', preg_split('/\\R/', $expandedMemory['output']))), true);
+$listResult = instruction_context_run(['instruction', '--scope', $scope, 'list']);
 if ($listResult['status'] !== 0) {
     instruction_context_error(502, trim($listResult['error']) ?: 'Unable to list instructions.');
 }
 
 $instructions = [];
-foreach (preg_split('/\R/', $listResult['output']) as $line) {
-    if (!preg_match('/^([* ])\s+(\S+)\s+(.+\/INSTRUCTION\.md)$/', rtrim($line, "\r"), $match)) {
+foreach (preg_split('/\\R/', $listResult['output']) as $line) {
+    if (!preg_match('/^([* E])\\s+(\\S+)\\s+(.+\\/INSTRUCTION\\.md)$/', rtrim($line, "\r"), $match)) {
         continue;
     }
     $fields = instruction_context_fields($match[3]);
-    $loadable = $fields['loadable'] ?? '';
     $instructions[] = [
         'name' => $match[2],
         'description' => $fields['description'] ?? '',
@@ -142,15 +192,17 @@ foreach (preg_split('/\R/', $listResult['output']) as $line) {
             'any-model' => $fields['any-model'] ?? '',
             'all-model' => $fields['all-model'] ?? '',
         ], static fn(string $value): bool => $value !== ''),
-        'allowed' => $loadable === '' || $loadable === 'true',
-        'selected' => $match[1] === '*',
+        'loadable' => ($fields['loadable'] ?? '') !== 'false',
+        'allowed' => $match[1] === '*',
+        'memory' => $match[1] === '*' && isset($memoryNames[$match[2]]),
     ];
 }
 
 echo json_encode([
     'ok' => true,
-    'scope' => $effectiveScope,
+    'scope' => $scope,
     'targetScope' => $scope,
     'patterns' => $patterns,
+    'memoryPatterns' => $memoryPatterns,
     'instructions' => $instructions,
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";

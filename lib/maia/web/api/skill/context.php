@@ -90,7 +90,7 @@ if ($method === 'GET') {
     // attempting to write to the pseudo-scope "default".
     $allowedScope = $allowedSourceScope === 'default' ? $scope : $allowedSourceScope;
 
-    $patterns = skill_context_run(['skill', '--scope', $allowedScope, '--type', 'allow', 'view']);
+    $patterns = skill_context_run(['skill', '--scope', $scope, '--type', 'allow', 'view']);
     if ($patterns['status'] !== 0) {
         skill_context_error(502, trim($patterns['error']) ?: 'Unable to read skill patterns.');
     }
@@ -168,30 +168,32 @@ if ($action === 'memory') {
 }
 
 $pattern = (string) ($input['pattern'] ?? '');
-if ($action === 'append' || $action === 'disable') {
+$type = (string) ($input['type'] ?? 'allow');
+if (!in_array($type, ['allow', 'memory'], true)) {
+    skill_context_error(400, 'Invalid skill list type.');
+}
+if (in_array($action, ['append', 'disable', 'forget'], true)) {
     if ($pattern === '' || str_contains($pattern, "\0") || str_contains($pattern, "\n") || str_contains($pattern, "\r")) {
         skill_context_error(400, 'A skill pattern is required.');
     }
-    $command = $action === 'append' ? 'append' : 'disable';
-    $result = skill_context_run(['skill', '--scope', $scope, '--type', 'allow', $command, $pattern]);
+    if ($action === 'disable' && $type !== 'allow') {
+        skill_context_error(400, 'Disable is only supported for allowed skill patterns.');
+    }
+    if ($action === 'forget' && $type !== 'memory') {
+        skill_context_error(400, 'Forget is only supported for skill memory patterns.');
+    }
+    $command = $action === 'disable' ? 'disable' : ($action === 'forget' ? 'forget' : 'append');
+    $result = skill_context_run(['skill', '--scope', $scope, '--type', $type, $command, $pattern]);
 } elseif ($action === 'change') {
     $replacement = (string) ($input['replacement'] ?? '');
-    $type = (string) ($input['type'] ?? 'allow');
-    if (!in_array($type, ['allow', 'memory'], true)) {
-        skill_context_error(400, 'Invalid skill list type.');
-    }
     foreach ([$pattern, $replacement] as $value) {
         if (trim($value) === '' || str_contains($value, "\0") || str_contains($value, "\n") || str_contains($value, "\r")) {
             skill_context_error(400, 'Both the existing and replacement skill patterns are required.');
         }
     }
     $result = skill_context_run(['skill', '--scope', $scope, '--type', $type, 'change', $pattern, $replacement]);
-} elseif ($action === 'clear') {
-    $result = skill_context_run(['skill', '--scope', $scope, '--type', 'allow', 'clear']);
-} elseif ($action === 'delete') {
-    // The CLI defaults to the allow type for delete, and its delete operation
-    // also removes the selected scope's skill memory file.
-    $result = skill_context_run(['skill', '--scope', $scope, 'delete']);
+} elseif ($action === 'clear' || $action === 'delete') {
+    $result = skill_context_run(['skill', '--scope', $scope, '--type', $type, $action]);
 } else {
     skill_context_error(400, 'Unknown skill operation.');
 }

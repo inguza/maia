@@ -25,14 +25,28 @@
 .available-list li:nth-child(even) { background: color-mix(in srgb, CanvasText 3%, Canvas); }
 .available-list li > * { min-width: 0; }
 .available-resources-list {
-    grid-template-columns: minmax(0, 1fr) max-content max-content;
+    grid-template-columns: minmax(0, 1fr) minmax(5rem, .7fr) minmax(5.5rem, max-content) minmax(6rem, max-content);
+}
+.available-instructions-list, .available-no-effect-list {
+    grid-template-columns: minmax(0, 1fr) minmax(5.5rem, max-content) minmax(6rem, max-content);
 }
 .available-list .available-resource-heading { color: #6b7280; font-size: .8rem; font-weight: 600; }
+.available-list .available-resource-heading span { border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); padding-bottom: .35rem; }
 .available-list .available-resource-name { overflow-wrap: anywhere; }
 .available-list .available-resource-effects { white-space: nowrap; }
-.available-resource-state { align-items: center; display: flex; flex: 0 0 auto; gap: .35rem; }
+.available-list li > :not(:first-child) { border-left: 1px solid color-mix(in srgb, CanvasText 12%, Canvas); padding-left: .6rem; }
+.available-resource-state { align-items: center; display: flex; flex: 0 0 auto; gap: .35rem; justify-content: center; }
+.available-list .available-resource-empty { color: #6b7280; grid-column: 1 / -1; }
+@media (max-width: 600px) {
+    .available-resources-list { grid-template-columns: minmax(7rem, 1fr) minmax(4rem, .65fr) 4.5rem 5.5rem; }
+    .available-instructions-list, .available-no-effect-list { grid-template-columns: minmax(7rem, 1fr) 4.5rem 5.5rem; }
+    .available-list li { column-gap: .35rem; padding-left: .2rem; padding-right: .2rem; }
+    .available-list li > :not(:first-child) { padding-left: .35rem; }
+}
 .tool-dependency-warning { position: relative; }
 .tool-dependency-warning summary { color: #b45309; cursor: pointer; font-size: 1rem; font-weight: 700; list-style: none; line-height: 1; }
 .tool-dependency-warning summary::-webkit-details-marker { display: none; }
 .tool-dependency-warning > span { background: #fff; border: 1px solid #d1d5db; border-radius: .25rem; box-shadow: 0 2px 8px #0002; color: #111827; font-size: .85rem; font-weight: 400; padding: .45rem .6rem; position: absolute; right: 0; top: calc(100% + .25rem); white-space: normal; width: max-content; max-width: min(16rem, 75vw); z-index: 2; }
 .credential-created { display: grid; gap: .4rem; overflow-wrap: anywhere; }
+
+.instruction-autoload-summary { display: block; overflow-wrap: anywhere; white-space: normal; }

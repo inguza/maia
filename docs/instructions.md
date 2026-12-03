@@ -1,6 +1,11 @@
 # Instructions
 
-Instructions are named pieces of guidance that MAIA can include in the model context. They may be explicitly remembered or loaded automatically when their path or enabled tools match their metadata.
+Instructions are named pieces of guidance that MAIA can include in the model context. Named instructions have two independent controls at each scope:
+
+- **Allow** controls which instruction names and descriptions the model may see and request.
+- **Memory** controls which allowed instruction contents are included in the model context.
+
+An instruction must be allowed before it can be loaded, either explicitly or automatically. This boundary prevents an AI instance from discovering or loading instructions that have not been made available to it.
 
 ## Instruction files
 
@@ -26,43 +31,61 @@ Instructions can be supplied by the installation, standard scopes, profiles, plu
 
 The first part of an `INSTRUCTION.md` file may contain a metadata header delimited by a line containing three hyphens (`---`). The header consists of one field per line in the form `field: value`. The header is removed when the instruction content is rendered; the Markdown after the closing delimiter is the instruction itself.
 
-The following fields are recognized:
+Recognized fields:
 
-- `description` — Short description shown when the instruction is listed or made available. It is also used as part of the heading when the instruction is included in the model context.
-- `any-path` — Space-separated file-path patterns. The instruction is loaded automatically when at least one file in the current file context matches one of these patterns.
-- `any-tool` — Space-separated tool-name patterns. The instruction is loaded automatically when at least one enabled tool matches one of these patterns.
-- `all-path` — Space-separated file-path patterns. The instruction is loaded automatically only when every listed pattern matches a file in the current file context.
-- `all-tool` — Space-separated tool-name patterns. The instruction is loaded automatically only when every listed pattern matches an enabled tool.
-- `loadable` — Controls whether an instruction that is not automatically loaded is shown as available for explicit loading. The default is enabled; set it to `false` to hide the instruction from the available-instructions list. This does not prevent an explicitly remembered instruction from being included.
+- `description` — Short description shown when the instruction is listed or made available. It is also used in the heading when the instruction is included in the model context.
+- `autoload` — Automatic loading is opt-in. Set `autoload: true` to enable it for this instruction. If no conditions are specified, the instruction is automatically loaded whenever it is allowed. Otherwise, all specified condition fields must pass.
+- `any-path` — Space-separated file-path patterns. At least one pattern must match a file in the current file context.
+- `all-path` — Space-separated file-path patterns. Every pattern must match a file in the current file context.
+- `any-tool` — Space-separated tool-name patterns. At least one pattern must match an enabled tool.
+- `all-tool` — Space-separated tool-name patterns. Every pattern must match an enabled tool.
+- `any-model` — Space-separated model-name patterns. At least one pattern must match the effective model used for the send.
+- `all-model` — Space-separated model-name patterns. Every pattern must match the effective model used for the send.
+- `loadable` — Controls whether an instruction not already loaded is offered in the model's available-instructions list. The default is enabled; set it to `false` to hide it from that list. This does not block explicit memory selection by the user.
 
-The path and tool fields use MAIA's wildcard-style patterns. Within an `any-path` or `any-tool` field, the patterns are alternatives: one matching path or tool is sufficient. Within an `all-path` or `all-tool` field, every pattern in that field must match. Conditions from different fields are combined with **AND**. Thus, when several fields are specified, every specified field must pass: at least one `any-path`, at least one `any-tool`, every `all-path` pattern, and every `all-tool` pattern.
+Path, tool, and model fields use MAIA wildcard-style patterns. Within an `any-*` field, patterns are alternatives; within an `all-*` field, every pattern must match. Conditions from different fields are combined with **AND**. A pattern prefixed with `!` excludes matches for that field. Conditions are evaluated only when `autoload: true` is set.
 
 For example:
 
 ```markdown
 ---
-description: Guidance for Python files using the test tools
-any-path: \\*.py tests/**
+description: Guidance for Python files when Python tools are enabled
+autoload: true
+any-path: *.py tests/**
 any-tool: python-* pytest-*
+all-model: gpt-*
 loadable: true
 ---
 
-Use the project's Python conventions. Prefer the available test tools when
-checking or changing Python code, and run the relevant tests after a change.
+Use the project's Python conventions. Prefer the available Python tools when
+checking or changing code.
 ```
 
-An instruction with no path or tool conditions is loaded automatically. Metadata fields that are not listed above are ignored.
+This instruction auto-loads only when it is allowed and the path, tool, and model conditions all pass. If it is allowed but not loaded, `loadable` determines whether the model may see it in the available-instructions list.
 
-## Instruction selection
+## Allow and memory configuration
 
-The instruction command manages the explicitly loaded instruction names in `instructionset.txt`. Instructions may also be loaded automatically when their metadata matches files in the current context or enabled tools. An instruction that is not automatically loaded may be available for explicit selection, depending on its `loadable` metadata.
+Each scope may define these files:
 
-The selected instructions are rendered into the model context. `MAIA.md` path-based instructions are handled separately and are added for the workspace paths represented by the session's file context.
+- `instructionset.txt` — allowed instruction names or wildcard patterns.
+- `instructionsetcontext.txt` — instruction names or patterns explicitly loaded into context.
 
-Use the command help for operations and options:
+The effective available-instructions list contains only allowed instructions. Explicit memory entries are included only when they also match the allow list. Automatic loading is likewise restricted to allowed instructions. `loadable` affects what is offered to the model; it does not change the user's ability to manage allow or memory definitions with the CLI.
+
+Use the CLI to manage the two layers independently:
 
 ```bash
+maia instruction allow coding-*       # expose matching instruction names/descriptions
+maia instruction remember coding-python  # include that allowed instruction's content
+maia instruction forget coding-python   # remove it from explicit memory
+maia instruction disable coding-*      # remove the allow-list pattern
+maia instruction --type memory view
+maia instruction show
 maia instruction --help
 ```
 
-Use `maia session instructions` to inspect the instruction content currently associated with the session.
+An allow-list edit does not automatically load an instruction. To expose and load it together, use `maia instruction allow --remember <name-or-pattern>`.
+
+Existing `instructionset.txt` entries continue to define the allow list, but are no longer treated as explicit memory selections. To preserve an instruction's prior explicit-load behavior, add it to memory with `maia instruction remember <name>` after confirming it is allowed.
+
+Use `maia session instructions` to inspect the allowed names and the instruction content currently associated with the session. Workspace `MAIA.md` path-based instructions are handled separately and are included for workspace paths represented in the session's file context.

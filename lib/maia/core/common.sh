@@ -1422,10 +1422,11 @@ session_task_extract() {
 }
 
 session_instruction_extract() {
-    local instr_file="$(file_for_scope "session" "instructionset.txt")"
+    local allow_file="$(file_for_scope "session" "instructionset.txt")"
+    local memory_file="$(file_for_scope "session" "instructionsetcontext.txt")"
     local tmplist="$(mktemp)"
     local tmpmem="$(mktemp)"
-    generate_instructionset_gen "session" "$instr_file" "$tmplist" "$tmpmem"
+    generate_instructionset_gen "session" "$allow_file" "$memory_file" "$tmplist" "$tmpmem"
     echo "# Available instructions"
     if [[ ! -s "$tmplist" ]] ; then
 	echo ""
@@ -2963,15 +2964,17 @@ generate_path_instructions_header() {
 generate_instructionset_gen() {
     local scope="$1"
     local instructionset_file="$2"
-    local avail_file="$3"
-    local loaded_file="$4"
-    local no_tools="${5:-false}"
-    local model="${6:-}"
+    local instructionset_context_file="$3"
+    local avail_file="$4"
+    local loaded_file="$5"
+    local no_tools="${6:-false}"
+    local model="${7:-}"
 
     local ws_root="$(resolve_workspace_root)"
     local sessionname="$(resolve_session_name)"
     local instructionsdata="$(get_all_ordered_instruction_names "file")"
-    local memory_glob=$(make_glob_from_file "$instructionset_file")
+    local allowed_glob="$(make_glob_from_file "$instructionset_file")"
+    local memory_glob="$(make_glob_from_file "$instructionset_context_file")"
     local -a tools
     if [[ "$no_tools" != true ]] ; then
 	local enabled_tools_json=$(prompt_for_scope "session" "toolset" "json")
@@ -2998,6 +3001,10 @@ generate_instructionset_gen() {
     while IFS=' ' read -r instruction instructionfile; do
 	# In case of empty data
 	[[ -n "$instruction" ]] || continue
+	# The allow list is the model's access boundary. Do not reveal even an
+	# instruction's name or description unless it is allowed at this scope.
+	[[ -n "$allowed_glob" && "$instruction" == $allowed_glob ]] || continue
+
 	local fields
 	mapfile_from_command fields read_md_fields "$instructionfile" description any-path any-tool all-path all-tool autoload loadable any-model all-model
 	local desc="${fields[0]}"
@@ -3007,55 +3014,55 @@ generate_instructionset_gen() {
 	local all_tool="${fields[4]}"
 	local autoload="${fields[5]}"
 	local loadable="${fields[6]}"
-	    local any_model="${fields[7]}"
-	    local all_model="${fields[8]}"
+	local any_model="${fields[7]}"
+	local all_model="${fields[8]}"
 
-        if [[ -n "$memory_glob" && $instruction == $memory_glob ]]; then
+	# Explicit memory only applies to instructions which are also allowed.
+	if [[ -n "$memory_glob" && "$instruction" == $memory_glob ]]; then
 	    md_content_convert "$instruction" "$desc" "$instructionfile" >> "$loaded_file"
 	    loaded_instructions["$instructionfile"]=1
-	else
-	    local remember=false
-	    if [[ "$autoload" == true ]] ; then
-		remember=true
+	    continue
+	fi
+
+	local remember=false
+	if [[ "$autoload" == true ]] ; then
+	    remember=true
+	fi
+	if [[ "$remember" == true && -n "$any_path" ]] ; then
+	    if ! any_patterns_found_in_list "$any_path" "${files[@]}" ; then
+		remember=false
 	    fi
-	    if [[ "$remember" == true && -n "$any_path" ]] ; then
-		if ! any_patterns_found_in_list "$any_path" "${files[@]}" ; then
-		    remember=false
-		fi
+	fi
+	if [[ "$remember" == true && -n "$any_tool" ]] ; then
+	    if ! any_patterns_found_in_list "$any_tool" "${tools[@]}" ; then
+		remember=false
 	    fi
-	    if [[ "$remember" == true && -n "$any_tool" ]] ; then
-		if ! any_patterns_found_in_list "$any_tool" "${tools[@]}" ; then
-		    remember=false
-		fi
+	fi
+	if [[ "$remember" == true && -n "$all_path" ]] ; then
+	    if ! all_patterns_found_in_list "$all_path" "${files[@]}" ; then
+		remember=false
 	    fi
-	    if [[ "$remember" == true && -n "$all_path" ]] ; then
-		if ! all_patterns_found_in_list "$all_path" "${files[@]}" ; then
-		    remember=false
-		fi
+	fi
+	if [[ "$remember" == true && -n "$all_tool" ]] ; then
+	    if ! all_patterns_found_in_list "$all_tool" "${tools[@]}" ; then
+		remember=false
 	    fi
-	    if [[ "$remember" == true && -n "$all_tool" ]] ; then
-		if ! all_patterns_found_in_list "$all_tool" "${tools[@]}" ; then
-		    remember=false
-		fi
+	fi
+	if [[ "$remember" == true && -n "$any_model" ]] ; then
+	    if ! any_patterns_found_in_list "$any_model" "$model" ; then
+		remember=false
 	    fi
-	    if [[ "$remember" == true && -n "$any_model" ]] ; then
-		if ! any_patterns_found_in_list "$any_model" "$model" ; then
-		    remember=false
-		fi
+	fi
+	if [[ "$remember" == true && -n "$all_model" ]] ; then
+	    if ! all_patterns_found_in_list "$all_model" "$model" ; then
+		remember=false
 	    fi
-	    if [[ "$remember" == true && -n "$all_model" ]] ; then
-		if ! all_patterns_found_in_list "$all_model" "$model" ; then
-		    remember=false
-		fi
-	    fi
-	    if [[ "$remember" == true ]] ; then
-		md_content_convert "$instruction" "$desc" "$instructionfile" >> "$loaded_file"
-		loaded_instructions["$instructionfile"]=1
-	    else
-		if [[ -z "$loadable" || "$loadable" == true ]] ; then
-		    printf '* %s - %s\n' "$instruction" "$desc" >> "$avail_file"
-		fi
-	    fi
+	fi
+	if [[ "$remember" == true ]] ; then
+	    md_content_convert "$instruction" "$desc" "$instructionfile" >> "$loaded_file"
+	    loaded_instructions["$instructionfile"]=1
+	elif [[ -z "$loadable" || "$loadable" == true ]] ; then
+	    printf '* %s - %s\n' "$instruction" "$desc" >> "$avail_file"
 	fi
     done <<< "$instructionsdata"
     if [[ -z "$ws_root" ]] ; then

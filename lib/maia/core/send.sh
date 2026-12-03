@@ -214,9 +214,10 @@ build_system_text() {
     local instruction_memory=""
     if [[ "$no_instructions" != true ]]; then
 	local instructionset_file="$(file_for_scope "session" "instructionset.txt")"
+	local instructionset_context_file="$(file_for_scope "session" "instructionsetcontext.txt")"
 	local instruction_list_file="$(mktemp)"
 	local instruction_memory_file="$(mktemp)"
-	generate_instructionset_gen "session" "$instructionset_file" "$instruction_list_file" "$instruction_memory_file" "$no_tools" "$model"
+	generate_instructionset_gen "session" "$instructionset_file" "$instructionset_context_file" "$instruction_list_file" "$instruction_memory_file" "$no_tools" "$model"
 	instruction_list="$(read_file "$instruction_list_file")"
 	instruction_memory="$(read_file "$instruction_memory_file")"
 	rm -f "$instruction_list_file" "$instruction_memory_file"

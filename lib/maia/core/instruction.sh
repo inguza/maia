@@ -12,142 +12,226 @@
 list_instructions() {
     local scope="$1"
     local instructionset_file="$2"
+    local instructionset_context_file="$3"
     local instructionsdata="$(get_all_ordered_instruction_names "file")"
+    local allowed_glob="$(make_glob_from_file "$instructionset_file")"
+    local memory_glob="$(make_glob_from_file "$instructionset_context_file")"
 
-    local memorized_glob=$(make_glob_from_file "$instructionset_file")
-    
     while IFS=' ' read -r instruction instructionfile; do
-	if [[ -n $memorized_glob && $instruction == $memorized_glob ]]; then
-	    printf '* %s %s\n' "$instruction" "$instructionfile"
-	else
-	    # TODO: Implement autoload information
-            printf '  %s %s\n' "$instruction" "$instructionfile"
-	fi
+        [[ -n "$instruction" ]] || continue
+        local marker=' '
+        if [[ -n "$allowed_glob" && "$instruction" == $allowed_glob ]]; then
+            # Keep '*' as the stable allow-list marker used by CLI consumers.
+            # Loaded state is inspected separately via --type memory/show.
+            marker='*'
+        elif [[ -n "$memory_glob" && "$instruction" == $memory_glob ]]; then
+            marker='E'
+        fi
+        printf '%s %s %s\n' "$marker" "$instruction" "$instructionfile"
     done <<< "$instructionsdata"
 }
 
-expand_instructionset_file() {
-    local scope="$1" instructionset_file="$2"
-    local memory_glob="$(make_glob_from_file "$instructionset_file")"
-    local instructions="$(get_all_ordered_instruction_names "name")"
-    rm -f "${instructionset_file}"
-    touch "${instructionset_file}"
-    while IFS=' ' read -r instruction ; do
-	if [[ -n $memory_glob && $instruction == $memory_glob ]]; then
-	    echo $instruction >> "${instructionset_file}"
-	fi
-    done <<< "$instructions"
-}
-
-# Expand wildcards
 expand_instruction_wildcards() {
     local instructionsdata="$(get_all_ordered_instruction_names "name")"
     local glob="$(make_glob_from_var "$@")"
-
-    while IFS=' ' read -r instruction ; do
-	if [[ -n $glob && $instruction == $glob ]]; then
-	    echo $instruction
-	fi
+    while IFS=' ' read -r instruction; do
+        if [[ -n "$glob" && "$instruction" == $glob ]]; then
+            printf '%s\n' "$instruction"
+        fi
     done <<< "$instructionsdata"
+}
+
+validate_instruction_memory_patterns() {
+    local allow_file="$1"
+    shift
+    local allowed_glob="$(make_glob_from_file "$allow_file")"
+    local -a matches=()
+    local instruction
+    mapfile -t matches < <(expand_instruction_wildcards "$@")
+    [[ ${#matches[@]} -gt 0 ]] || die "No instructions match the requested memory pattern(s)."
+    for instruction in "${matches[@]}"; do
+        [[ -n "$allowed_glob" && "$instruction" == $allowed_glob ]] || die "Instruction '$instruction' is not allowed. Add it with 'maia instruction allow $instruction' before remembering it."
+    done
+}
+
+normalize_instruction_memory() {
+    local instructionset_file="$1" instructionset_context_file="$2"
+    local allowed_glob="$(make_glob_from_file "$instructionset_file")"
+    local memory_glob="$(make_glob_from_file "$instructionset_context_file")"
+    local instructions="$(get_all_ordered_instruction_names "name")"
+    local -a preserved_lines=()
+    local line instruction
+
+    if [[ -f "$instructionset_context_file" ]]; then
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            if line_is_comment "$line" || line_is_disabled "$line"; then
+                preserved_lines+=("$line")
+            fi
+        done < "$instructionset_context_file"
+    fi
+
+    rm -f "$instructionset_context_file"
+    if [[ -e "$instructionset_file" || ${#preserved_lines[@]} -gt 0 || -n "$memory_glob" ]]; then
+        : > "$instructionset_context_file"
+        while IFS=' ' read -r instruction; do
+            if [[ -n "$allowed_glob" && "$instruction" == $allowed_glob && -n "$memory_glob" && "$instruction" == $memory_glob ]]; then
+                printf '%s\n' "$instruction" >> "$instructionset_context_file"
+            fi
+        done <<< "$instructions"
+        for line in "${preserved_lines[@]}"; do
+            printf '%s\n' "$line" >> "$instructionset_context_file"
+        done
+    fi
 }
 
 change_instruction_pattern() {
     local filepath="$1" old="$2" replacement="$3"
     if [[ -z "$old" || -z "$replacement" || "$old" == *$'\n'* || "$old" == *$'\r'* || "$replacement" == *$'\n'* || "$replacement" == *$'\r'* ]]; then
-	die "Both the existing and replacement instruction patterns are required."
+        die "Both the existing and replacement instruction patterns are required."
     fi
     if [[ ! -f "$filepath" ]]; then
-	die "Instruction pattern '$old' was not found."
+        die "Instruction pattern '$old' was not found."
     fi
 
     local temp="$(mktemp "${filepath}.XXXXXX")"
     chmod --reference="$filepath" "$temp" 2>/dev/null || true
     local found=false line
     while IFS= read -r line || [[ -n "$line" ]]; do
-	if [[ "$line" == "$old" ]]; then
-	    printf '%s\n' "$replacement" >> "$temp"
-	    found=true
-	else
-	    printf '%s\n' "$line" >> "$temp"
-	fi
+        if [[ "$line" == "$old" ]]; then
+            printf '%s\n' "$replacement" >> "$temp"
+            found=true
+        else
+            printf '%s\n' "$line" >> "$temp"
+        fi
     done < "$filepath"
     if [[ "$found" != true ]]; then
-	rm -f "$temp"
-	die "Instruction pattern '$old' was not found."
+        rm -f "$temp"
+        die "Instruction pattern '$old' was not found."
     fi
     mv -- "$temp" "$filepath"
     deduplicate_files "$filepath"
+}
+
+remove_instruction_patterns() {
+    local filepath="$1"
+    shift
+    [[ -f "$filepath" ]] || return 0
+
+    local -a current_globs=() current_instructions=() active_patterns=() preserved_lines=() special_requests=() matched=() remaining=()
+    local line pattern instruction match special_line remove
+    for pattern in "$@"; do
+        if line_is_comment "$pattern" || line_is_disabled "$pattern"; then
+            special_requests+=("$pattern")
+        else
+            active_patterns+=("$pattern")
+        fi
+    done
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="$(strip_cr "$line")"
+        if [[ -z "$line" ]]; then
+            continue
+        elif line_is_comment "$line" || line_is_disabled "$line"; then
+            remove=false
+            for special_line in "${special_requests[@]}"; do
+                [[ "$line" == "$special_line" ]] && remove=true
+            done
+            [[ "$remove" == true ]] || preserved_lines+=("$line")
+        else
+            current_globs+=("$line")
+        fi
+    done < "$filepath"
+
+    mapfile_from_command current_instructions expand_instruction_wildcards "${current_globs[@]}"
+    for pattern in "${active_patterns[@]}"; do
+        for instruction in "${current_instructions[@]}"; do
+            # Use Bash glob semantics, matching the instruction patterns used
+            # elsewhere. Treat regex metacharacters in instruction names as
+            # literals; the GUI sends exact names when removing one item.
+            [[ "$instruction" == $pattern ]] && matched+=("$instruction")
+        done
+    done
+    for instruction in "${current_instructions[@]}"; do
+        local skip=false
+        for match in "${matched[@]}"; do
+            [[ "$instruction" == "$match" ]] && skip=true
+        done
+        [[ "$skip" == true ]] || remaining+=("$instruction")
+    done
+    {
+        printf '%s\n' "${remaining[@]}"
+        printf '%s\n' "${preserved_lines[@]}"
+    } > "$filepath"
 }
 
 instruction_usage() {
     cat <<EOF
 USAGE
 
-  maia instruction [--scope <scope>] <command> [<args>...]
-     Manage instructions
+  maia instruction [--scope <scope>] [--type allow|memory] <command> [<args>...]
+     Manage instruction access and loaded context
   maia instruction --scope
-     Show the scope for the current instruction definitions
-
-Manage LLM instructions.
+     Show the effective scope for the selected instruction definitions
 
 COMMANDS
 
   list
-      List all discovered instructions, marking loaded instructions.
+      List discovered instructions. '*': allowed; 'E': loaded but not allowed
+      (therefore not sent to the model). Use show or --type memory to inspect loaded state.
 
-  show
-      Show loaded instructions and their descriptions.
+  view [--expand]
+      View patterns in the selected definition (allow by default).
 
-  append|remember|add <instructionname>...
-      Append instruction(s) to the loaded list. Wildcards supported.
+  append|allow <instructionname>...
+      Add instruction(s) to the allow list. Wildcards supported.
+      Use --remember to also load the added instructions.
 
-  replace <instructionname>...
-      Replace loaded instructions with specified ones. Wildcards supported.
+  remember|add <instructionname>...
+      Load instruction(s) into context. They must also be allowed.
 
   forget <instructionname>...
-      Remove instruction(s) from the loaded context.
+      Remove instruction(s) from loaded context.
 
-  change <instructionpattern> <replacement>
-      Replace one exact instruction pattern.
+  disable <instructionname>...
+      Remove exact entries from the allow list.
 
-  clear
-      Clear loaded instructions list.
+  replace <instructionname>...
+      Replace the selected definition with specified patterns.
 
-  delete
-      Remove the loaded instruction list.
+  change <existing-line> <new-line>
+      Replace one exact pattern in the selected definition.
+
+  clear | delete
+      Clear the selected definition, or delete it to inherit from a broader scope.
 
 OPTIONS
 
   --scope <scope>
       Specify the scope to operate on. Valid: session, workspace, home, user, system, extra.
 
+  --type allow|memory
+      Select which definition to view or edit. The default is allow.
+      'memory' is also accepted as 'context'.
+
   -h, --help
       Show this help message and exit.
 
 NOTE
 
-  <instructionname> is handled as <text-or-file>:
-    - a word
-    - a "quoted text"
-    - +command (compose, read, edit)
-    - =filename (content of a file)
-    - ++word (litteral +word)
-    - ==word (litteral =word)
-    - @snippet
-  If multiple are provided they are appended as new lines (except for edit
-  which opens the editor inline).
+  Allow controls which instruction names and descriptions may be exposed to the model.
+  Memory controls which allowed instruction contents are included. An instruction
+  must be allowed before it can be loaded, explicitly or automatically.
 
 EOF
     exit 0
 }
 
 handle_instruction_command() {
-    [[ "$1" =~ ^-h|--help$ ]] && instruction_usage
-    [[ "$2" =~ ^-h|--help$ ]] && instruction_usage
+    [[ "${1:-}" =~ ^-h|--help$ ]] && instruction_usage
+    [[ "${2:-}" =~ ^-h|--help$ ]] && instruction_usage
 
-    local scope=""
-    local scopearg=""
-    local prompt_type="instructionset"
+    local scope="" scopearg="" type="allow" prompt_type="instructionset"
     while [[ $# -gt 0 ]]; do
         case "$1" in
             -h|--help)
@@ -155,9 +239,14 @@ handle_instruction_command() {
                 ;;
             --scope)
                 shift
-                scope="$1"
+                scope="${1:-}"
                 shift || true
-		scopearg=yes
+                scopearg=yes
+                ;;
+            --type)
+                shift
+                type="${1:-}"
+                shift || true
                 ;;
             *)
                 break
@@ -165,154 +254,160 @@ handle_instruction_command() {
         esac
     done
 
+    case "$type" in
+        allow)
+            prompt_type="instructionset"
+            ;;
+        memory|context)
+            type="memory"
+            prompt_type="instructionsetcontext"
+            ;;
+        *)
+            die "Unknown instruction type '$type'. Use allow or memory."
+            ;;
+    esac
+
     local subcmd="${1:-}"
     shift || true
+    if [[ "$subcmd" == "remember" || "$subcmd" == "add" || "$subcmd" == "forget" ]]; then
+        if [[ "$type" == allow ]]; then
+            type="memory"
+            prompt_type="instructionsetcontext"
+        fi
+    fi
 
-    # default scope if none given
     determine_implicit_scope "$prompt_type"
-    if [[ "$scopearg" = "yes" && -z "$scope" ]] ; then
+    # When memory is the selected operation but has no definition at any
+    # scope yet, colocate the new memory with the effective allow definition.
+    if [[ "$type" == memory && "$implicit_scope" == default ]]; then
+        determine_implicit_scope "instructionset"
+    fi
+    if [[ "$scopearg" == yes && -z "$scope" ]]; then
         echo "$implicit_scope"
         return
     fi
-
-    # Special default scope handling
     case "$subcmd" in
-	list)
-	    scope="$implicit_scope"
-	    ;;
+        list)
+            # An explicit scope asks for that scope's effective inherited view.
+            # Otherwise default to the active instruction-definition scope.
+            if [[ "$scopearg" != yes ]]; then
+                scope="$implicit_scope"
+            fi
+            ;;
         edit)
-	    if [[ -z "$scope" && "$implicit_scope" != "default" && "$implicit_scope" != "system" ]]; then
-		scope="$implicit_scope"
-	    fi
-	    ;;
-	*)
-	    :
-	    ;;
+            if [[ -z "$scope" && "$implicit_scope" != default && "$implicit_scope" != system ]]; then
+                scope="$implicit_scope"
+            fi
+            ;;
     esac
-
-    if [[ -z "$scope" ]]; then
-        scope="session"
-    fi
+    [[ -n "$scope" ]] || scope=session
 
     validate_scope "$scope"
     load_settings "$scope"
-	
-    local filepath="${SCOPE_DIR[$scope]}/instructionset.txt"
+    local instructionset_file="${SCOPE_DIR[$scope]}/instructionset.txt"
+    local instructionset_context_file="${SCOPE_DIR[$scope]}/instructionsetcontext.txt"
+    local filepath="$instructionset_file"
+    [[ "$type" == memory ]] && filepath="$instructionset_context_file"
 
     init_instruction_search_dirs
 
-    local remember=""
     case "$subcmd" in
-	append|remember|add|change|edit)
-	    mkdir -p "${SCOPE_DIR[$scope]}"
-	    copy_over "$scope" "$prompt_type" "$filepath"
-	    ;;
-	*)
-	    :
-	    ;;
+        append|allow|replace|remember|add|forget|disable|change|edit)
+            mkdir -p "${SCOPE_DIR[$scope]}"
+            copy_over "$scope" "$prompt_type" "$filepath"
+            if [[ "$type" == allow ]]; then
+                copy_over "$scope" "instructionsetcontext" "$instructionset_context_file"
+            fi
+            ;;
+        clear)
+            mkdir -p "${SCOPE_DIR[$scope]}"
+            ;;
     esac
-    
+
+    local -a remember=()
+    if [[ "$subcmd" == allow || "$subcmd" == append ]]; then
+        if [[ "${1:-}" == --remember || "${1:-}" == --load ]]; then
+            [[ "$type" == allow ]] || die "--remember can only be used with --type allow."
+            shift
+            remember=("$@")
+        fi
+        [[ "$subcmd" == allow ]] && subcmd=append
+    fi
+
     case "$subcmd" in
         list)
-	    list_instructions "$scope" "$filepath"
+            local effective_allow="$(file_for_scope "$scope" "instructionset.txt")"
+            local effective_memory="$(file_for_scope "$scope" "instructionsetcontext.txt")"
+            list_instructions "$scope" "$effective_allow" "$effective_memory"
             ;;
-	view|"")
-	    # Expand allowed wildcards to explicit allowed instructions
-	    if [[ "$1" == "--expand" ]]; then
+        view|"")
+            if [[ "${1:-}" == --expand ]]; then
                 mapfile_from_command patterns prompt_for_scope "$scope" "$prompt_type"
                 expand_instruction_wildcards "${patterns[@]}" | sort -u
-	    else
-		prompt_for_scope "$scope" "$prompt_type"
-	    fi
-	    ;;
+            else
+                prompt_for_scope "$scope" "$prompt_type"
+            fi
+            ;;
         show)
-	    echo "Memorized instructions:"
-	    echo "-----------------"
-	    prompt_for_scope "$scope" "instructionset"
+            echo "Allowed instruction patterns:"
+            echo "-----------------------------"
+            prompt_for_scope "$scope" "instructionset"
+            echo
+            echo "Loaded instruction patterns:"
+            echo "-----------------------------"
+            prompt_for_scope "$scope" "instructionsetcontext"
             ;;
         change)
             [[ $# -eq 2 ]] || die "Usage: maia instruction change <instructionpattern> <replacement>"
-            change_instruction_pattern "$filepath" "$1" "$2"
-            ;;
-        append|remember|add|edit|replace|clear|clearnonotice|delete)
-	    # seed on first append
-	    if [[ "$subcmd" == "remember" || "$subcmd" == "add" ]] ; then
-		subcmd="append"
-	    fi
-	    if [[ "$subcmd" == "clear" ]]; then
-		mkdir -p "${SCOPE_DIR[$scope]}"
-	    fi
-	    handle_text_file_command "$filepath" "$subcmd" "$@"
-	    deduplicate_files "$filepath"
-	    ;;
-        forget)
-            # Materialize inherited selections before removing from this scope.
-            mkdir -p "${SCOPE_DIR[$scope]}"
-            copy_over "$scope" "$prompt_type" "$filepath"
-            if [[ ! -s "$filepath" ]]; then
-                return 0
+            if [[ "$type" == memory ]]; then
+                validate_instruction_memory_patterns "$(file_for_scope "$scope" "instructionset.txt")" "$2"
             fi
-
-            local -a current_instructions_globs=() current_instructions=() active_patterns=()
-            local -a preserved_lines=() special_requests=() matched_instructions=() new_instructions=()
-            local line pattern instruction ms special_line remove
-            for pattern in "$@"; do
-                if line_is_comment "$pattern" || line_is_disabled "$pattern"; then
-                    special_requests+=("$pattern")
-                else
-                    active_patterns+=("$pattern")
-                fi
-            done
-
-            # Keep comments and disabled entries out of matching. Preserve them
-            # unless the exact source line was explicitly removed.
-            while IFS= read -r line || [[ -n "$line" ]]; do
-                line="$(strip_cr "$line")"
-                if [[ -z "$line" ]]; then
-                    continue
-                elif line_is_comment "$line" || line_is_disabled "$line"; then
-                    remove=false
-                    for special_line in "${special_requests[@]}"; do
-                        if [[ "$line" == "$special_line" ]]; then
-                            remove=true
-                            break
-                        fi
-                    done
-                    [[ "$remove" == true ]] || preserved_lines+=("$line")
-                    continue
-                fi
-                current_instructions_globs+=("$line")
-            done < "$filepath"
-
-            mapfile_from_command current_instructions expand_instruction_wildcards "${current_instructions_globs[@]}"
-
-            # Expand wildcards for the requested active patterns.
-            for pattern in "${active_patterns[@]}"; do
-                local regex_pattern="^${pattern//\*/.*}$"
-                for instruction in "${current_instructions[@]}"; do
-                    if [[ $instruction =~ $regex_pattern ]]; then
-                        matched_instructions+=("$instruction")
-                    fi
-                done
-            done
-            for instruction in "${current_instructions[@]}"; do
-                local skip=false
-                for ms in "${matched_instructions[@]}"; do
-                    if [[ "$instruction" == "$ms" ]]; then
-                        skip=true
-                        break
-                    fi
-                done
-                [[ "$skip" == true ]] || new_instructions+=("$instruction")
-            done
-
-            {
-                printf '%s\n' "${new_instructions[@]}"
-                printf '%s\n' "${preserved_lines[@]}"
-            } > "$filepath"
+            change_instruction_pattern "$filepath" "$1" "$2"
+            normalize_instruction_memory "$(file_for_scope "$scope" "instructionset.txt")" "$instructionset_context_file"
+            ;;
+        append|replace|edit|clear|clearnonotice)
+            [[ "$subcmd" == clear ]] && mkdir -p "${SCOPE_DIR[$scope]}"
+            if [[ "$type" == memory && ( "$subcmd" == append || "$subcmd" == replace ) ]]; then
+                validate_instruction_memory_patterns "$(file_for_scope "$scope" "instructionset.txt")" "$@"
+            fi
+            handle_text_file_command "$filepath" "$subcmd" "$@"
+            deduplicate_files "$filepath"
+            if [[ "$type" == allow ]]; then
+                normalize_instruction_memory "$instructionset_file" "$instructionset_context_file"
+            else
+                normalize_instruction_memory "$(file_for_scope "$scope" "instructionset.txt")" "$instructionset_context_file"
+            fi
+            ;;
+        delete)
+            handle_text_file_command "$filepath" delete "$@"
+            return
+            ;;
+        disable)
+            [[ "$type" == allow ]] || die "disable requires --type allow."
+            remove_instruction_patterns "$filepath" "$@"
+            normalize_instruction_memory "$instructionset_file" "$instructionset_context_file"
+            ;;
+        remember|add)
+            [[ "$#" -gt 0 ]] || die "Usage: maia instruction remember|add <instructionname>..."
+            validate_instruction_memory_patterns "$(file_for_scope "$scope" "instructionset.txt")" "$@"
+            handle_text_file_command "$instructionset_context_file" append "$@"
+            deduplicate_files "$instructionset_context_file"
+            normalize_instruction_memory "$(file_for_scope "$scope" "instructionset.txt")" "$instructionset_context_file"
+            ;;
+        forget)
+            remove_instruction_patterns "$instructionset_context_file" "$@"
+            normalize_instruction_memory "$(file_for_scope "$scope" "instructionset.txt")" "$instructionset_context_file"
             ;;
         *)
             die "Unknown instruction subcommand: $subcmd"
             ;;
     esac
+
+    if [[ ${#remember[@]} -gt 0 ]]; then
+        validate_instruction_memory_patterns "$instructionset_file" "${remember[@]}"
+        copy_over "$scope" "instructionsetcontext" "$instructionset_context_file"
+        handle_text_file_command "$instructionset_context_file" append "${remember[@]}"
+        deduplicate_files "$instructionset_context_file"
+        normalize_instruction_memory "$instructionset_file" "$instructionset_context_file"
+    fi
 }

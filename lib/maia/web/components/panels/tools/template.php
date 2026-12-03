@@ -34,6 +34,7 @@
             <span class="available-resource-name">Name - Description</span>
             <span>Effect</span>
             <span>Allowed</span>
+            <span>In memory</span>
         </li>
     </ul>
 </details>
