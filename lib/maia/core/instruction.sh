@@ -45,9 +45,18 @@ validate_instruction_memory_patterns() {
     local allow_file="$1"
     shift
     local allowed_glob="$(make_glob_from_file "$allow_file")"
-    local -a matches=()
-    local instruction
-    mapfile -t matches < <(expand_instruction_wildcards "$@")
+    local -a matches=() patterns=()
+    local instruction pattern
+    for pattern in "$@"; do
+        # Disabled entries are stored as '! pattern', but the prefix is a
+        # status marker rather than part of the instruction name to validate.
+        if line_is_disabled "$pattern"; then
+            pattern="${pattern#!}"
+            pattern="${pattern#${pattern%%[![:space:]]*}}"
+        fi
+        patterns+=("$pattern")
+    done
+    mapfile -t matches < <(expand_instruction_wildcards "${patterns[@]}")
     [[ ${#matches[@]} -gt 0 ]] || die "No instructions match the requested memory pattern(s)."
     for instruction in "${matches[@]}"; do
         [[ -n "$allowed_glob" && "$instruction" == $allowed_glob ]] || die "Instruction '$instruction' is not allowed. Add it with 'maia instruction allow $instruction' before remembering it."

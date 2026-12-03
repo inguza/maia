@@ -43,6 +43,10 @@
     <div class="panel-actions">
         <button id="instruction-memory-clear" type="button" title="Set an empty memory list for this scope; inherited patterns will be masked.">Clear memory</button>
         <button id="instruction-memory-delete" type="button" title="Delete this scope's memory list; broader-scope settings will apply.">Delete memory</button>
+        <label><input id="instruction-memory-select-all" type="checkbox"> Select all</label>
+        <button id="instruction-memory-enable-selected" type="button" hidden>Enable selected</button>
+        <button id="instruction-memory-disable-selected" type="button" hidden>Disable selected</button>
+        <button id="instruction-memory-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
     </div>
     <ul id="instruction-memory-pattern-list" class="item-list" aria-label="Instruction memory patterns"></ul>
 </section>

@@ -174,6 +174,17 @@ if ($listResult['status'] !== 0) {
     instruction_context_error(502, trim($listResult['error']) ?: 'Unable to list instructions.');
 }
 
+$allowedScopeResult = instruction_context_run(['instruction', '--type', 'allow', '--scope']);
+if ($allowedScopeResult['status'] !== 0) {
+    instruction_context_error(502, trim($allowedScopeResult['error']) ?: 'Unable to resolve allowed instruction scope.');
+}
+$allowedSourceScope = trim($allowedScopeResult['output']) ?: 'default';
+$memoryScopeResult = instruction_context_run(['instruction', '--type', 'memory', '--scope']);
+if ($memoryScopeResult['status'] !== 0) {
+    instruction_context_error(502, trim($memoryScopeResult['error']) ?: 'Unable to resolve instruction memory scope.');
+}
+$memorySourceScope = trim($memoryScopeResult['output']) ?: 'default';
+
 $instructions = [];
 foreach (preg_split('/\\R/', $listResult['output']) as $line) {
     if (!preg_match('/^([* E])\\s+(\\S+)\\s+(.+\\/INSTRUCTION\\.md)$/', rtrim($line, "\r"), $match)) {
@@ -202,6 +213,8 @@ echo json_encode([
     'ok' => true,
     'scope' => $scope,
     'targetScope' => $scope,
+    'allowedScope' => $allowedSourceScope === 'default' ? $scope : $allowedSourceScope,
+    'memoryScope' => $memorySourceScope === 'default' ? $scope : $memorySourceScope,
     'patterns' => $patterns,
     'memoryPatterns' => $memoryPatterns,
     'instructions' => $instructions,

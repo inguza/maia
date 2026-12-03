@@ -41,6 +41,10 @@
     <div class="panel-actions">
         <button id="skill-memory-clear" type="button" title="Set an empty memory list for this scope; inherited patterns will be masked.">Clear memory</button>
         <button id="skill-memory-delete" type="button" title="Delete this scope's memory list; broader-scope settings will apply." hidden>Delete memory</button>
+        <label><input id="skill-memory-select-all" type="checkbox"> Select all</label>
+        <button id="skill-memory-enable-selected" type="button" hidden>Enable selected</button>
+        <button id="skill-memory-disable-selected" type="button" hidden>Disable selected</button>
+        <button id="skill-memory-remove-selected" class="remove-selected" type="button" hidden>Remove selected</button>
     </div>
     <ul id="skill-memory-patterns" class="item-list" aria-label="Skill memory patterns"></ul>
 </section>
