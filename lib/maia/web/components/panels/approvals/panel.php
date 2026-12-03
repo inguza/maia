@@ -27,6 +27,7 @@ final class ApprovalsPanel implements Component
             new Stylesheet('components/panels/approvals/panel.css'),
             new Script('core/api.js'),
             new Script('core/ui.js'),
+            new Script('components/panels/mutation-queue.js'),
             new Script('components/panels/approvals/panel.js'),
         ];
     }

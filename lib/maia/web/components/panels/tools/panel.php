@@ -27,6 +27,7 @@ final class ToolsPanel implements Component
             new Stylesheet('components/panels/panel-content.css'),
             new Script('core/api.js'),
             new Script('core/ui.js'),
+            new Script('components/panels/mutation-queue.js'),
             new Script('components/panels/tools/panel.js'),
         ];
     }

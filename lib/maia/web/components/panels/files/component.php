@@ -24,6 +24,7 @@ final class KnownFilesPanel implements Component
             new Stylesheet('components/panels/files/component.css'),
             new Script('core/api.js'),
             new Script('core/ui.js'),
+            new Script('components/panels/mutation-queue.js'),
             new Script('components/panels/files/component.js'),
         ];
     }
