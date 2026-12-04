@@ -27,6 +27,10 @@ fi
 
 startline="${param[startline]:-}"
 endline="${param[endline]:-}"
+# Correction for AI malfunction
+if [[ "$endline" == "." ]] ; then
+    endline=""
+fi
 
 filedefs=()
 if ! mapfile_from_json filepatterns "${param[$fileparam]}" ; then
