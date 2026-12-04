@@ -178,29 +178,29 @@ instruction_usage() {
     cat <<EOF
 USAGE
 
-  maia instruction [--scope <scope>] [--type allow|memory] <command> [<args>...]
+  maia instruction [OPTIONS] <command> [<args>...]
      Manage instruction access and loaded context
-  maia instruction --scope
+  maia instruction [--type <type>] --scope
      Show the effective scope for the selected instruction definitions
 
 COMMANDS
 
   list
       List discovered instructions. '*': allowed; 'E': loaded but not allowed
-      (therefore not sent to the model). Use show or --type memory to inspect loaded state.
+      (therefore not sent to the model). Use show or --type memory to inspect in memory list.
 
   view [--expand]
       View patterns in the selected definition (allow by default).
 
   append|allow <instructionname>...
       Add instruction(s) to the allow list. Wildcards supported.
-      Use --remember to also load the added instructions.
+      Use --remember to also remember the added instructions.
 
   remember|add <instructionname>...
-      Load instruction(s) into context. They must also be allowed.
+      Remember instruction(s). They must also be allowed.
 
   forget <instructionname>...
-      Remove instruction(s) from loaded context.
+      Remove instruction(s) from memory.
 
   disable <instructionname>...
       Remove exact entries from the allow list.
@@ -211,8 +211,11 @@ COMMANDS
   change <existing-line> <new-line>
       Replace one exact pattern in the selected definition.
 
-  clear | delete
-      Clear the selected definition, or delete it to inherit from a broader scope.
+  clear
+      Clear the instructions list.
+
+  delete
+      Remove the instruction list.
 
 OPTIONS
 
@@ -228,9 +231,20 @@ OPTIONS
 
 NOTE
 
+  <instructionname> is handled as <text-or-file>:
+    - a word
+    - a "quoted text"
+    - +command (compose, read, edit)
+    - =filename (content of a file)
+    - ++word (litteral +word)
+    - ==word (litteral =word)
+    - @snippet
+  If multiple are provided they are appended as new lines (except for edit
+  which opens the editor inline).
+
   Allow controls which instruction names and descriptions may be exposed to the model.
   Memory controls which allowed instruction contents are included. An instruction
-  must be allowed before it can be loaded, explicitly or automatically.
+  must be allowed before it can be remembered, explicitly or automatically.
 
 EOF
     exit 0

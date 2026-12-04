@@ -1,42 +1,52 @@
 USAGE
 
-  maia instruction [--scope <scope>] <command> [<args>...]
-     Manage instructions
-  maia instruction --scope
-     Show the scope for the current instruction definitions
-
-Manage LLM instructions.
+  maia instruction [OPTIONS] <command> [<args>...]
+     Manage instruction access and loaded context
+  maia instruction [--type <type>] --scope
+     Show the effective scope for the selected instruction definitions
 
 COMMANDS
 
   list
-      List all discovered instructions, marking loaded instructions.
+      List discovered instructions. '*': allowed; 'E': loaded but not allowed
+      (therefore not sent to the model). Use show or --type memory to inspect in memory list.
 
-  show
-      Show loaded instructions and their descriptions.
+  view [--expand]
+      View patterns in the selected definition (allow by default).
 
-  append|remember|add <instructionname>...
-      Append instruction(s) to the loaded list. Wildcards supported.
+  append|allow <instructionname>...
+      Add instruction(s) to the allow list. Wildcards supported.
+      Use --remember to also remember the added instructions.
 
-  replace <instructionname>...
-      Replace loaded instructions with specified ones. Wildcards supported.
+  remember|add <instructionname>...
+      Remember instruction(s). They must also be allowed.
 
   forget <instructionname>...
-      Remove instruction(s) from the loaded context.
+      Remove instruction(s) from memory.
 
-  change <instructionpattern> <replacement>
-      Replace one exact instruction pattern.
+  disable <instructionname>...
+      Remove exact entries from the allow list.
+
+  replace <instructionname>...
+      Replace the selected definition with specified patterns.
+
+  change <existing-line> <new-line>
+      Replace one exact pattern in the selected definition.
 
   clear
-      Clear loaded instructions list.
+      Clear the instructions list.
 
   delete
-      Remove the loaded instruction list.
+      Remove the instruction list.
 
 OPTIONS
 
   --scope <scope>
       Specify the scope to operate on. Valid: session, workspace, home, user, system, extra.
+
+  --type allow|memory
+      Select which definition to view or edit. The default is allow.
+      'memory' is also accepted as 'context'.
 
   -h, --help
       Show this help message and exit.
@@ -53,4 +63,8 @@ NOTE
     - @snippet
   If multiple are provided they are appended as new lines (except for edit
   which opens the editor inline).
+
+  Allow controls which instruction names and descriptions may be exposed to the model.
+  Memory controls which allowed instruction contents are included. An instruction
+  must be allowed before it can be remembered, explicitly or automatically.
 
