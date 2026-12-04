@@ -2885,7 +2885,7 @@ md_content_convert() {
     local extralevel="$4"
     echo
     printf "##${extralevel} %s\n" "$name - $desc"
-    sed -n '/^---$/,/^---$/d; s/^#/###'"$extralevel}"'/g; p' "$instructionfile"
+    sed -n '/^---$/,/^---$/d; s/^#/###'"${extralevel}"'/g; p' "$instructionfile"
     echo
 }
 
@@ -3001,9 +3001,6 @@ generate_instructionset_gen() {
     while IFS=' ' read -r instruction instructionfile; do
 	# In case of empty data
 	[[ -n "$instruction" ]] || continue
-	# The allow list is the model's access boundary. Do not reveal even an
-	# instruction's name or description unless it is allowed at this scope.
-	[[ -n "$allowed_glob" && "$instruction" == $allowed_glob ]] || continue
 
 	local fields
 	mapfile_from_command fields read_md_fields "$instructionfile" description any-path any-tool all-path all-tool autoload loadable any-model all-model
@@ -3016,6 +3013,12 @@ generate_instructionset_gen() {
 	local loadable="${fields[6]}"
 	local any_model="${fields[7]}"
 	local all_model="${fields[8]}"
+
+	# The allow list is the model's access boundary. Do not reveal an
+	# instruction's name or description unless it is allowed at this scope.
+	if [[ "$loadable" == true ]] ; then
+	    [[ -n "$allowed_glob" && "$instruction" == $allowed_glob ]] || continue
+	fi
 
 	# Explicit memory only applies to instructions which are also allowed.
 	if [[ -n "$memory_glob" && "$instruction" == $memory_glob ]]; then
