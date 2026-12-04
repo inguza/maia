@@ -73,6 +73,7 @@ declare -A DEFAULT_SETTINGS=(
     [default_session_extra_send_filesets]=''
     # Tool control
     [mcp_servers]=''
+    [max_tool_output]=32768
     [default_allowed_tool_effects]='limited-write'
     [allowed_profiles]='*'
     [agent_session_prefix]='__SESSION_NAME__%'

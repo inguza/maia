@@ -584,6 +584,7 @@ handle_send_command() {
     local tool_loop_prevent_glob="$(make_glob_from_var "${tool_loop_prevent[@]}")"
     local api_type=$(get_setting api_type)
     local http_logging=$(get_setting http_logging)
+    local max_tool_output=$(get_setting max_tool_output)
     local send_hook=$(get_setting send_hook)
     local file_handling_mode_raw
     local output_mode="full"
@@ -1005,8 +1006,8 @@ handle_send_command() {
 	esac
 	# Take the timestamp just before the request, and then remember it until next request
 	timestamp=$(date +"%Y%m%dT%H%M%S")
+        local log_dir=$(resolve_logs_dir)
 	if [[ "$http_logging" == "true" ]]; then
-            local log_dir=$(resolve_logs_dir)
             mkdir -p "$log_dir"
 	    echo "$url" > "$log_dir/${timestamp}-${iteration}-request.log"
             read_file "$tmp_payload" >> "$log_dir/${timestamp}-${iteration}-request.json"
@@ -1485,6 +1486,15 @@ handle_send_command() {
 "
 		fi
 
+		# Check and limit maximum output size
+		if (( $(wc -c < "$tool_tmp_dir/$id.output") > max_tool_output )); then
+		    mkdir -p "$log_dir"
+		    cp "$tool_tmp_dir/$id.output" "$log_dir/$tcid.output"
+		    head -c "$max_tool_output" "$tool_tmp_dir/$id.output" > "$tool_tmp_dir/$id.limited"
+		    mv "$tool_tmp_dir/$id.limited" "$tool_tmp_dir/$id.output"
+		    printf "...\n... output truncated (maximum size: %d bytes) ...\n" "$max_tool_output" >> "$tool_tmp_dir/$id.output"
+		fi
+
 		if [[ "$output_mode" == "full" ]] ; then
 		    local idshort="$(shorten_callid "${id}")"
 		    local tooljson="$tool_tmp_dir/$id.json"
@@ -1511,7 +1521,7 @@ handle_send_command() {
 			  tool_call_id: $tcid,
 			  timestamp: $ts,
 			  id: $id,
-		      content: ($prefix + $output)
+			  content: ($prefix + $output)
 			  }]'
                 logged_tool_call_ids+=("$id")
 		rm -f "$tool_tmp_dir/$id.output" \
