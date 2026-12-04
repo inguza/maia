@@ -2545,6 +2545,24 @@ cleanup_tools()
     fi
 }
 
+limit_tool_output() {
+    local output_file="$1"
+    local tool_call_id="$2"
+    local max_tool_output="$3"
+
+    if (( $(wc -c < "$output_file") > max_tool_output )); then
+        local log_dir=$(resolve_logs_dir)
+        mkdir -p "$log_dir"
+        cp "$output_file" "$log_dir/${tool_call_id}.output"
+
+	head -c "$max_tool_output" "$output_file" > "$output_file.limited"
+	mv "$output_file.limited" "$output_file"
+
+        printf '...\n... output truncated (maximum size: %d bytes) ...\n' \
+            "$max_tool_output" >> "$output_file"
+    fi
+}
+
 # Tool command, will not produce any output on its own
 tool_cmd() {
     local tool_tmp_dir="$1"

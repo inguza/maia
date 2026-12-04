@@ -494,15 +494,15 @@ history_run_tool() {
     fi
     release_lock "${history_file}.lock"
 
-    local output_file output_b64 run_command
-    output_file="$(mktemp)"
-    run_command="${MAIA_BIN:-$0}"
+    local output_file="$(mktemp)"
+    local run_command="${MAIA_BIN:-$0}"
     if ! "$run_command" tool run --raw "$func_name" "$func_args" >"$output_file"; then
         rm -f "$output_file"
         warn "Unable to rerun tool '$func_name'."
         return 1
     fi
-    output_b64="$(base64 <"$output_file" | tr -d '\r\n')"
+    local max_tool_output=$(get_setting max_tool_output)
+    limit_tool_output "$output_file" "$call_id" "$max_tool_output"
 
     # Reacquire the history lock only for the commit. Verify the saved call and
     # result still exist unchanged before replacing the result by stable call ID.
@@ -534,7 +534,7 @@ history_run_tool() {
     fi
 
     local update_status=0
-    json_modify "$history_file" --arg id "$call_id" --arg output_b64 "$output_b64" '
+    json_modify "$history_file" --arg id "$call_id" --rawfile output "$output_file" '
         map(
             if .role == "tool" and .tool_call_id == $id then
                 (if has("backup") then . else
@@ -543,7 +543,7 @@ history_run_tool() {
                         + (if has("tool_calls") then {tool_calls: .tool_calls} else {} end)
                         + (if has("data") then {data: .data} else {} end))
                  end)
-                | .content = ($output_b64 | @base64d)
+                | .content = $output
             else . end
         )
     ' || update_status=$?

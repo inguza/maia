@@ -1487,13 +1487,7 @@ handle_send_command() {
 		fi
 
 		# Check and limit maximum output size
-		if (( $(wc -c < "$tool_tmp_dir/$id.output") > max_tool_output )); then
-		    mkdir -p "$log_dir"
-		    cp "$tool_tmp_dir/$id.output" "$log_dir/$tcid.output"
-		    head -c "$max_tool_output" "$tool_tmp_dir/$id.output" > "$tool_tmp_dir/$id.limited"
-		    mv "$tool_tmp_dir/$id.limited" "$tool_tmp_dir/$id.output"
-		    printf "...\n... output truncated (maximum size: %d bytes) ...\n" "$max_tool_output" >> "$tool_tmp_dir/$id.output"
-		fi
+		limit_tool_output "$tool_tmp_dir/$id.output" "$tcid" "$max_tool_output"
 
 		if [[ "$output_mode" == "full" ]] ; then
 		    local idshort="$(shorten_callid "${id}")"
