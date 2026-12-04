@@ -32,6 +32,12 @@ my @result = ();
 # Main. Process specifications in stages: @ source handling, path resolution,
 # content detection, and only then type-specific selector interpretation.
 foreach my $spec (@file_specs) {
+    # Ignore fileset metadata defensively. The shell caller normally filters
+    # comments and disabled entries, but direct callers must not treat them as
+    # literal paths either.
+    next if $spec =~ /^\s*#/;
+    next if $spec =~ /^!/;
+
     if (index($spec, '@') >= 0) {
         my ($url_spec, $url) = split(/@/, $spec, 2);
         my $url_record = parse_url_spec($url_spec, $url);
