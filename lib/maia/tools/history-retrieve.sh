@@ -25,6 +25,7 @@ if ! mapfile_from_json ids "${param[ids]}" ; then
 fi
 
 history_file="$(resolve_history_meta)"
+ensure_history_exists "$history_file"
 jq \
     --argjson ids "${param[ids]}" \
     '

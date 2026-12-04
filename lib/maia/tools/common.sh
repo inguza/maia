@@ -93,9 +93,9 @@ validate_path()
 
 prune_tool_call_arguments() {
     local history_file="$(resolve_history_meta)"
+    ensure_history_exists "$history_file"
     if [[ -s "$history_file" ]] ; then
-	exclusive_json_modify \
-	    "$history_file" \
+	exclusive_json_modify "$history_file" \
 	    --arg source "$TOOL_CALL_ID" \
 	    -f "$MAIA_HOOKS_LIB_DIR/prune-tool-call-args.jq"
     fi

@@ -1310,6 +1310,7 @@ ensure_history_exists() {
     if [[ "$history_file" == *_EMPTY_* ]] ; then
 	return
     fi
+    history_compatibility "$history_file"
     if [[ ! -s "$history_file" ]] \
 	   || ! jq -e 'type=="array"' "$history_file" >/dev/null 2>&1; then
 	info "Create empty history in $history_file"
@@ -2392,6 +2393,14 @@ skill_execute_no_glob_expansion() {
 }
 
 ### General safe json modification
+
+history_compatibility() {
+    local file="$1"
+    local compat="$(jq -e 'type == "object" and has("version")' "$file" 2>/dev/null)"
+    if [[ "$compat" == true ]] ; then
+	die "Refusing to modify history with new format. Upgrade to a compatible version."
+    fi
+}
 
 json_modify() {
     local file="$1"

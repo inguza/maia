@@ -142,6 +142,9 @@ prune_history() {
         notice "History file for session '$session' does not exist; skipping pruning"
         return
     fi
+    # A little odd to ensure after we have checked that it exists, it is intentional since ensure
+    # may convert to newer format.
+    ensure_history_exists "$hist_file"
 
     # split idbase into timestamp and sha
     local ts="${idbase%%-*}"    # “2025-05-14T09:02:56”
@@ -168,8 +171,7 @@ The above has been skipped and the history is pruned."
 
     # 3) Rewrite the history entry's content
     #    We match by timestamp+shaid prefix == idbase
-    exclusive_json_modify \
-	"$hist_file" \
+    exclusive_json_modify "$hist_file" \
 	--arg ts "$ts" \
 	--arg id "$id" \
 	--arg newContent "$instructions" \
