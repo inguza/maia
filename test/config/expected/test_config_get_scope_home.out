@@ -3,6 +3,7 @@ default_agent_skill_restrict=session
 default_agent_instruction_forget=
 additional_instruction_paths=
 default_allowed_tool_effects=limited-write
+max_tool_output=32768
 http_logging=false
 default_agent_skill_remember=*
 allowed_profiles=*

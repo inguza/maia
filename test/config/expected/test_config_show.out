@@ -28,6 +28,7 @@ http_logging                   default    false
 max_input_tokens               default    64000
 max_output_tokens              default    32000
 max_tool_calls                 default    "null"
+max_tool_output                default    32768
 mcp_servers                    default    ""
 model                          default    "gpt-6-luna"
 prune_mode                     default    "reduce"
