@@ -115,7 +115,7 @@ function change_api_parse_list(string $output): array
         }
         [, $id, $type, $state] = $match;
         if (!preg_match('/^[A-Za-z0-9_.+\-]+$/', $id) ||
-            !in_array($state, ['pending', 'applied', 'skipped', 'running', 'finished', 'failed'], true)) {
+            !in_array($state, ['pending', 'applied', 'skipped', 'reverted', 'running', 'finished', 'failed', 'done'], true)) {
             continue;
         }
         $filename = trim((string) ($match[4] ?? ''));
@@ -140,7 +140,7 @@ function change_api_parse_show_metadata(string $id, string $output): ?array
         if (str_starts_with($line, 'Sub-change:')) {
             break;
         }
-        if ($state === '' && preg_match('/^State:\s*(pending|applied|skipped|running|finished|failed)\s*$/i', $line, $match)) {
+        if ($state === '' && preg_match('/^State:\s*(pending|applied|skipped|reverted|running|finished|failed|done)\s*$/i', $line, $match)) {
             $state = strtolower($match[1]);
         }
         if ($type === '' && preg_match('/^Type:\s*(\S+)\s*$/i', $line, $match)) {

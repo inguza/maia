@@ -16,6 +16,7 @@
                 <label><input type="checkbox" value="pending" checked> Pending</label>
                 <label><input type="checkbox" value="running" checked> Running</label>
                 <label><input type="checkbox" value="applied"> Applied</label>
+                <label><input type="checkbox" value="reverted"> Reverted</label>
                 <label><input type="checkbox" value="skipped"> Skipped</label>
                 <label><input type="checkbox" value="finished"> Finished</label>
                 <label><input type="checkbox" value="failed"> Failed</label>
@@ -40,6 +41,7 @@
             <option value="pending">Pending</option>
             <option value="running">Running</option>
             <option value="applied">Applied</option>
+            <option value="reverted">Reverted</option>
             <option value="skipped">Skipped</option>
             <option value="finished">Finished</option>
             <option value="failed">Failed</option>

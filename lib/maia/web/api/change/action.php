@@ -38,7 +38,7 @@ foreach ($rawIds as $rawId) {
     }
 }
 $action = trim((string) ($body['action'] ?? ''));
-$allowedActions = ['pending', 'applied', 'skipped', 'running', 'finished', 'failed', 'apply', 'revert', 'do', 'delete'];
+$allowedActions = ['pending', 'applied', 'reverted', 'skipped', 'running', 'finished', 'failed', 'apply', 'revert', 'do', 'delete'];
 if (!in_array($action, $allowedActions, true)) {
     change_api_error(400, 'Unsupported change action.');
 }
