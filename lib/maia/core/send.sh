@@ -7,6 +7,7 @@
 # Commercial licensing is available separately.
 #
 . "$MAIA_CORE_LIB_DIR/user.sh"
+. "$MAIA_CORE_LIB_DIR/history-common.sh"
 
 send_usage() {
     cat <<'EOF'
@@ -135,14 +136,17 @@ append_history() {
     local msgs_file="$1"
     local history_file="$2"
     local exclude_retained="${3:-false}"
+    local include_hidden="${4:-false}"
 
-    jq --argjson exclude_retained "$exclude_retained" -s '
-        .[0] + (.[1]
+    jq --argjson exclude_retained "$exclude_retained" \
+       --argjson include_hidden "$include_hidden" -s '
+        .[0] + (.[1].entries
             | map(
-                select(.hidden != true)
+                select($include_hidden or .hidden != true)
                 | select(($exclude_retained | not) or .retain != true)
                 | if type == "object" then
-                    del(.timestamp, .id, .backup, .summarized, .call_pruned, .sticky, .retain)
+                    del(.timestamp, .id, .backup, .summarized, .call_pruned, .sticky, .retain,
+                        .index, .user_index, .assistant_index, .tool_index, .reasoning_index)
                   else
                     .
                   end
@@ -272,6 +276,7 @@ build_messages_json() {
     local no_files="$6"
     local no_tasks="$7"
     local api_type="${8:-OPENAI_CHAT_COMPLETIONS}"
+    local history_context_file="${9:-}"
 
     local session=$(resolve_session_name)
     local history_file=$(resolve_history_meta "$session")
@@ -336,11 +341,18 @@ build_messages_json() {
     if [[ -n "$sys" ]]; then
 	append_message msgs "system" "$sys"
     fi
-    # History messages
-    if [[ -f "$history_file" ]]; then
+    # History messages. A caller may provide a snapshot of selected entries;
+    # otherwise use the active history as usual.
+    local history_source="$history_file"
+    local include_hidden_history=false
+    if [[ -n "$history_context_file" ]]; then
+        history_source="$history_context_file"
+        include_hidden_history=true
+    fi
+    if [[ -f "$history_source" ]]; then
 	local tmpf="$(mktemp)"
 	printf '%s' "$msgs" > "$tmpf"
-	msgs=$(append_history "$tmpf" "$history_file" "$exclude_retained_history")
+	msgs=$(append_history "$tmpf" "$history_source" "$exclude_retained_history" "$include_hidden_history")
 	rm -f "$tmpf"
     fi
     if [[ -n "$out" ]] ; then
@@ -522,9 +534,9 @@ send_log_cancelled_tool_calls() {
             fi
         done
         [[ "$already_logged" == true ]] && continue
-        exclusive_json_modify "$history_file" \
+        history_append_entries "$history_file" \
             --arg id "$assistant_id" --arg tcid "$id" --arg ts "$timestamp" \
-            '. + [{role:"tool", tool_call_id:$tcid, timestamp:$ts, id:$id, content:"Cancelled by user."}]' || \
+            '[{role:"tool", tool_call_id:$tcid, timestamp:$ts, id:$id, content:"Cancelled by user."}]' || \
             warn "Unable to record cancellation for tool call '$id'."
     done < <(jq -c '.[]' <<< "$calls_json")
 }
@@ -594,6 +606,7 @@ handle_send_command() {
     local no_instructions=false
     local no_tasks=false
     local exclude_retained_history=false
+    local history_context_file=""
     init_tool_search_dirs "session"
 
     local dry_run=false
@@ -640,8 +653,16 @@ handle_send_command() {
             --no-instructions)
                 no_instructions=true
                 ;;
+            --no-tasks)
+                no_tasks=true
+                ;;
             --no-retained)
                 exclude_retained_history=true
+                ;;
+            --history-context-file)
+                shift
+                [[ -n "$1" ]] || die "--history-context-file requires a file path."
+                history_context_file="$1"
                 ;;
             --file-handling-mode|--file-handling)
                 shift
@@ -906,13 +927,13 @@ handle_send_command() {
 	    ;;
     esac
 
-    if [[ "$count" != true && -n "$outbox_content" && "$reasoning_context" == 'current_turn' ]]; then
+    if [[ "$count" != true && -n "$outbox_content" && "$reasoning_context" == 'current_turn' && -z "$history_context_file" ]]; then
 	# https://developers.openai.com/api/docs/guides/reasoning
         # A new user message starts a new reasoning context; keep reasoning only
         # across iterations within this send's tool-call cycle. Hide prior
         # non-retained reasoning from future LLM context.
         exclusive_json_modify "$history_file" \
-            'map(if .role == "reasoning" and .retain != true then . + {hidden: true} else . end)'
+            '.entries |= map(if .role == "reasoning" and .retain != true then . + {hidden: true} else . end)'
     fi
 
     local allowed_iterations=$(get_setting tool_iteration_limit)
@@ -928,7 +949,7 @@ handle_send_command() {
             break
         fi
 	local messages_json
-	if ! messages_json=$(build_messages_json "$outbox_content" "$sys_m" "$model" "$tools_enabled" "$mode" "$no_files" "$no_tasks" "$api_type") ; then
+	if ! messages_json=$(build_messages_json "$outbox_content" "$sys_m" "$model" "$tools_enabled" "$mode" "$no_files" "$no_tasks" "$api_type" "$history_context_file") ; then
 	    # Here we silently fail because this will only happen at die
 	    exit 1
 	fi
@@ -1229,9 +1250,9 @@ handle_send_command() {
 	    local usershaid="$(printf '%s' "$outbox_content" | sha256sum | cut -c1-8)"
 	    # We do this late in case an error have occured
 	    # Append user message with timestamp to history
-	    exclusive_json_modify "$history_file" \
+	    history_append_entries "$history_file" \
 				  --arg txt "$outbox_content" --arg ts "$timestamp" --arg id "$usershaid" \
-	       '. + [{role:"user",timestamp:$ts,id:$id,content:$txt}]'
+	       '[{role:"user",timestamp:$ts,id:$id,content:$txt}]'
 
 	    # Clear outbox after sending
 	    : > "$outbox_file"
@@ -1243,12 +1264,12 @@ handle_send_command() {
 	    # Log the assistant response
 	    local tmp_reasoning="$(mktemp)"
 	    printf '%s' "$reasoning" > "$tmp_reasoning"
-	    exclusive_json_modify "$history_file" \
+	    history_append_entries "$history_file" \
 				  --slurpfile reasoning "$tmp_reasoning" \
 				  --arg apitype "$api_type" \
 				  --arg ts "$timestamp" \
 				  --arg id "$shaid" '
-				      . + [
+				      [
 				          $reasoning[0][]
 					  | {
 					      role: "reasoning",
@@ -1301,17 +1322,16 @@ handle_send_command() {
 		local shaid="$(printf '%s' "$tool_result" | sha256sum | cut -c1-8)"
 		printf '%s\n' "$result"
 		# Log the assistant response
-		exclusive_json_modify "$history_file" \
+		history_append_entries "$history_file" \
 				      --arg txt "$result" \
 				      --arg ts "$timestamp" \
 				      --arg id "$shaid" '
-	     . + [{
+	     [{
 	            role: "assistant",
 		    timestamp: $ts,
 		    id: $id,
 		    content: (if $txt == "" then null else $txt end)
-		  }
-	     ]'
+		  }]' 
 	    done
 	fi
 	# Append assistant reply to history. This depends on whether we have function call or message or both
@@ -1319,13 +1339,13 @@ handle_send_command() {
 
 	# Log the assistant response when the API returned a message or tool call.
 	if [[ -n "$tools_call_json" || -n "$reply" || -n "$assistant_phase" ]] ; then
-	    exclusive_json_modify "$history_file" \
+	    history_append_entries "$history_file" \
 				  --arg txt "$reply" \
 				  --arg ts "$timestamp" \
 				  --arg id "$shaid" \
 				  --arg phase "$assistant_phase" \
 				  --argjson tools "${tools_call_json:-[]}" '
-	     . + [{
+	     [{
 	            role: "assistant",
 		    timestamp: $ts,
 		    id: $id,
@@ -1429,11 +1449,11 @@ handle_send_command() {
 		fi
 		if [[ -n "$errormsg" ]] ; then
 		    # Log the problem response message to history
-		    exclusive_json_modify "$history_file"\
+		    history_append_entries "$history_file" \
 					  --arg id "$shaid" \
 					  --arg tcid "$id" \
 					  --arg output "$errormsg" --arg ts "$timestamp" \
-		       '. + [{
+		       '[{
 		          role: "tool",
 			  tool_call_id: $tcid,
 			  timestamp: $ts,
@@ -1507,10 +1527,10 @@ handle_send_command() {
 		fi
 		# Log it to the history
 		# Append function response message to history
-		exclusive_json_modify "$history_file" \
+		history_append_entries "$history_file" \
 				      --arg id "$shaid" --arg tcid "$id" --arg prefix "$exitinfo" \
 				      --rawfile output "$tool_tmp_dir/$id.output" --arg ts "$timestamp" \
-		   '. + [{
+		   '[{
 		          role: "tool",
 			  tool_call_id: $tcid,
 			  timestamp: $ts,

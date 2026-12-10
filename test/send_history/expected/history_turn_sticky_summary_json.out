@@ -1,0 +1,33 @@
+[
+  {
+    "type": "summary",
+    "first_index": 0,
+    "last_index": 5,
+    "turns": {
+      "visible": 3,
+      "hidden": 0,
+      "omitted": 0
+    },
+    "entries": {
+      "visible": 6,
+      "hidden": 0,
+      "omitted": 0
+    }
+  },
+  {
+    "role": "user",
+    "timestamp": "<dateandtime>",
+    "id": "c9506d4a",
+    "content": "Some further sample text",
+    "index": 6,
+    "user_index": 3
+  },
+  {
+    "role": "assistant",
+    "timestamp": "<dateandtime>",
+    "id": "37ed551f",
+    "content": "Assistant response 4",
+    "index": 7,
+    "assistant_index": 3
+  }
+]

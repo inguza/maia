@@ -9,4 +9,4 @@
 
 set -eo pipefail
 
-$MAIA_BIN history prune --tool --cut 0-
+$MAIA_BIN history prune --tool --cut 0..

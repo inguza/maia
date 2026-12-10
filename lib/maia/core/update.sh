@@ -345,6 +345,35 @@ refresh_scopes() (
     done
 )
 
+migrate_history_files() {
+    local maia_home history_dir history_file filelist migrated=0
+    maia_home="$(resolve_home_dir)"
+    history_dir="$maia_home/sessions"
+
+    if [[ ! -d "$history_dir" ]]; then
+        notice "No session history directory found; nothing to migrate."
+        return 0
+    fi
+
+    filelist="$(mktemp)" || die "Unable to create temporary file for history migration."
+    if ! find "$history_dir" -type f -name history.json -print0 > "$filelist"; then
+        rm -f -- "$filelist"
+        die "Unable to find session histories to migrate."
+    fi
+
+    while IFS= read -r -d '' history_file; do
+        local version
+        version="$(jq -r '.version // empty' "$history_file" 2>/dev/null)"
+        if [[ -z "$version" ]]; then
+            history_compatibility "$history_file"
+            migrated=$((migrated + 1))
+        fi
+    done < "$filelist"
+
+    rm -f -- "$filelist"
+    notice "History migration check complete: $migrated session histories migrated."
+}
+
 handle_update_command() {
     # help flags
     [[ "$1" =~ ^-h|--help$ ]] && update_usage
@@ -364,6 +393,7 @@ handle_update_command() {
 	    #handle_update_command refresh
 	    ;;
         upgrade)
+            migrate_history_files
             convert_change_json_files
             convert_config_json_files
             convert_session_json_files

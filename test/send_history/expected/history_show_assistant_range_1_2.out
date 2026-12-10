@@ -1,0 +1,13 @@
+[3] assistant#1 <dateandtime>-d138ca5e
+----------------------------------------
+Assistant response 2
+
+[5] assistant#2 <dateandtime>-8d4380c3
+----------------------------------------
+First some description line.
+Here is some sample text with a fenced file:
+```
+file.txt
+This is the file content
+```
+

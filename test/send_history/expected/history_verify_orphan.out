@@ -1,0 +1,6 @@
+{
+  "problem": "orphan_tool_response",
+  "timestamp": "<dateandtime>",
+  "id": "repair-orphan-result",
+  "tool_call_id": "missing-assistant-call"
+}

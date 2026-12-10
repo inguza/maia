@@ -201,14 +201,14 @@ for api in "${api_types_and_configs[@]}"; do
     run_send_cmd "tool_file_handling_before${suffix}" --file-handling BEFORE "Test tool and file handling before"
     run_send_cmd "tool_file_handling_append${suffix}" --file-handling APPEND "Test tool and file handling append"
     run_tool_cmd "enable_pipe_seq_tool${suffix}_4" delete
-    run_history_cmd "history_clear_1${suffix}" clear
+    run_history_cmd "history_clear_1${suffix}" wipe
     run_skill_cmd "skill_delete_seq_tool${suffix}_2" delete
 
     run_tool_cmd "enable_file_tools${suffix}" enable "file-*"
     run_send_cmd "skill_file_instruction${suffix}" "Hello with file-* tool enabled, AI!"
     run_tool_cmd "delete_tools_again${suffix}" delete
 
-    run_history_cmd "history_clear_2${suffix}" clear
+    run_history_cmd "history_clear_2${suffix}" wipe
     case "$api" in
 	OPENAI_CHAT_COMPLETIONS)
 	    # No support for binary files
@@ -232,7 +232,7 @@ for api in "${api_types_and_configs[@]}"; do
 	    exit
 	    ;;
     esac
-    run_history_cmd "history_clear_3${suffix}" clear
+    run_history_cmd "history_clear_3${suffix}" wipe
 
     # Image generation testing with and without tools
     case "$api" in
@@ -418,7 +418,7 @@ export OPENAI_API_KEY="mockedapikey"
 unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 export MOCK_CURL_RESPONSE_FILE="${canned_responses[responses_success]}"
 run_send_cmd "exploreset_context" "Check explored paths"
-$MAIA history clear
+$MAIA history wipe
 run_send_cmd "exploreset_context_no_files" --no-files "Do not include file context"
 unset MOCK_CURL_RESPONSE_FILE
 

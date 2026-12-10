@@ -7,21 +7,20 @@ Manage and manipulate the command history.
 
 COMMANDS
 
-  show [options] [show-role-options] [<range>]
-    Display entries in the given range, filtered by role(s).
-    --sticky displays all entries marked sticky, regardless of range.
+  show [filters] [<selector> ...]
+    Display the selection. With no selection the default is the last turn.
 
-  sticky [<range>]
-    Always load entries alongside the requested history range in the web UI.
+  sticky [filters] [<selector> ...]
+    Mark selected entries as always loaded/shown in the UI.
 
-  unsticky [<range>]
-    Stop always loading entries in the web UI.
+  unsticky [filters] [<selector> ...]
+    Mark selected entries as no longer always loaded/shown UI.
 
-  retain [<range>]
-    Preserve entries through compaction and exclude them from the summary request.
+  retain [filters] [<selector> ...]
+    Preserve selected entries through compaction, prune, delete and hide.
 
-  unretain [<range>]
-    Stop preserving entries through compaction.
+  unretain [filters] [<selector> ...]
+    Stop preserving selected entries through compaction, prune, delete and hide.
 
   pop [options] [<n>]
     Remove & print last n entries (default 1).
@@ -33,36 +32,49 @@ COMMANDS
 
     NOTE! Does not have any safety checks. Use with care.
 
-  delete [<range>]
-    Delete entries in n–m inclusive for given range.
+  delete [filters] [<selector> ...]
+    Delete entries selected by the union of selectors. Does not affect retained entries.
 
-  hide [<range>]
-    Hide entries in n–m inclusive for given range.
+    NOTE! Does not have any safety checks. Use with care.
 
-  unhide [<range>]
-    Make entries in n–m inclusive for given range.
+  hide [filters] [<selector> ...]
+    Hide selected entries. Does not affect retained entries.
+
+  unhide [filters] [<selector> ...]
+    Unhide selected entries.
 
   replace <index>
-    Replace the content of one history entry. Replacement content is read from stdin.
+    Replace the entry with the given permanent global index. Replacement content is read from stdin.
 
   run <tool-call-id>
     Run a saved tool call again and replace its matching tool result.
 
-  prune [role-option] [--reduce|--edit|--cut] [<role range>...]
-    Prune history entries by role and mode.
+  prune [--reduce|--edit|--cut] [filters] [<selector> ...]
+    Prune selected entries. Does not affect retained entries.
 
-    NOTE! If role-option is not specified, --assistant is assumed.
-    NOTE! If range is omitted, last entry of the selected role is pruned.
+    --cut
+      Replace entire message with a placeholder during pruning.
 
-  restore
-    Restore the entry as it was before it was pruned. Will also unhide it.
+    --edit
+      Edit messages in an editor during pruning.
 
-  search [show-role-options] [options] <keyword>
-    Find entries containing keyword.
+    --reduce
+      Replace large blocks with a placeholder during pruning.
 
-  summarize|compact
-    Summarize the whole conversation history. The whole history will replaced
-    by a summary request and an assistant response containing the summary.
+  restore [filters] [<selector> ...]
+    Restore selected entries as they were before pruning. Will also unhide them.
+
+  search [filters] [<selector> ...] [--] <keyword...>
+    Find entries containing the keyword text within the union of selected entries.
+    With no selector, search all entries. Use -- before keyword text that could
+    also be parsed as a selector.
+
+  summarize|compact [filters] [<selector> ...]
+    Summarize the selected entries. The selected history is sent as context and,
+    after a successful response, selected non-retained entries are hidden. Retained
+    entries may be included in the summary but are not hidden.
+
+  TODO: [filters] [<selector> ...] not yet implemented.
 
   verify
     Verify that the history content is correct. Will print problematic entries.
@@ -71,53 +83,146 @@ COMMANDS
     Repair incorrect history entries.
 
   clear
-    Wipe the active history.
+    Remove all entries from the active history while preserving permanent index counters.
+
+    NOTE! Affects retained entries too.
+
+  wipe
+    Remove all entries and reset permanent index counters. Use for internal testing.
+
+    NOTE! Affects retained entries too.
+
 
 OPTIONS
 
   -h, --help
     Show this help message and exit.
 
-  --cut
-    Replace entire message with a placeholder during pruning.
-
-  --edit
-    Edit messages in an editor during pruning.
-
-  --reduce
-    Replace large blocks with a placeholder during pruning.
-
   --raw, --json
     Print in json format. Applicable to show, search, pop and top.
 
-  Show role options:
 
-  -a, --assistant
-    Assistant messages only.
+FILTERS
 
-  -u, --user
-    User messages only.
+  Positive role filters combine with OR.
 
-  Role options:
+  -a, --assistant     Include assistant messages.
+  -u, --user          Include user messages.
+  -t, --tool, --tools Include tool messages.
+  -r, --reasoning     Include reasoning messages.
 
-  -a, --assistant, -u, --user
-    See show role options above.
+  Negative role filters exclude roles.
 
-  -t, --tool
-    Tool messages only.
+  --not-user          Exclude user messages.
+  --not-assistant     Exclude assistant messages.
+  --not-tool(s)       Exclude tool messages.
+  --not-reasoning     Exclude reasoning messages.
 
-  -r, --reasoning
-    Reasoning messages only.
+  If positive and negative role filters are mixed, include the union of positive
+  roles, then exclude the negative roles. With no role filter, all roles qualify.
 
-  If multiple role flags are provided, pruning will error.
+  State filters combine with AND.
+
+    --sticky / --not-sticky
+    --hidden / --not-hidden (--visible)
+    --retained / --not-retained
+
+
+SELECTORS
+
+  Selector syntax:
+    <selector1> [<selector2> [...]]
+
+  Each selector has the syntax:
+    [specifier[:specifier]]:[numeric range]
+    [numeric range]
+    [specifier[:specifier]]
+
+  Omitted range bounds are allowed. A specifier followed by a colon and no range,
+  such as user:, uses that specifier's default range. Multiple selectors are combined
+  as a union; filters narrow that union. Numeric selectors match permanent indexes.
+  Deleted entries are absent and do not renumber the remaining entries. Relative selectors
+  such as last use history order. The canonical range separator is '..'.
+
+  Multiple selectors are joined together in the history order.
+
+  Numeric range syntax:
+    [n][..[m]]
+
+    n..m                 positions n through m, inclusive
+    n..                  positions n through the last existing entry
+    ..m                  from the start through position m
+
+  n and m can have the following values:
+
+    p			 entry with position p, starting from 0
+    [s]-q		 entry q positions before s
+    s			 list end specifier (default to last)
+
+  Position means the permanent entry index number in the selected sequence. Deleted
+  entries are counted.
+
+  An index specifier tell the type of index used:
+    global (default)     Use global position (default if not specified)
+    <role>		 Use that role's position sequence (user, assistant, tool, reasoning)
+    turn                 select turns by their starting user entry's user position
+
+  A turn selector's position identifies its starting user entry by user position.
+  It selects that user entry and all following assistant, tool, and reasoning
+  entries up to, but not including, the next user entry. If a user entry is
+  deleted, remaining entries are grouped using the user entries still present.
+
+  The list end specifier (s above) tell where the last entry is:
+
+    last (default)	 the last not-deleted entry
+    end			 the last index
+    next		 where the next entry will be added (end + 1)
+
+  It is also possible to specify the type of entries to select:
+    sticky               sticky entries
+    non-sticky		 non sticky entries
+    hidden		 hidden entries
+    non-hidden		 not hidden entries
+    retained		 retained entries
+    non-retained	 not retained entries
+
+  For the show subcommand it is also possible to specify:
+    summary    		  Insert count summaries for entries omitted by the other selectors.
+
+  Aliases		 Alias of
+    last		 last-0 (the last entry)
+    end			 end-0
+    next		 next-0
+    visible		 non-hidden
+    turn		 turn-0 if before .. and last:turn-0 after ..
+    prompt               user:last-0
+    all			 ..
+
+  Defaults:
+    With no selector, show defaults to the last turn and all other subcommands
+    default to all entries.
+
+
+  all sticky entries, use 'sticky' or 'all --sticky'. Multiple selectors are
+  combined as a union, duplicates are removed, and results remain in conversation
+  order.
+
+  Selection examples:
+
+  last			 -0..-0 (the last non-deleted entry)
+  turn			 the last turn
+  turn:-2..		 the last three turns (or fewer if some are deleted)
+  user:0..15		 User entries with user index 0 to and including 15
+  sticky turn:-2..	 all sticky entries plus the last three turns
+  --sticky turn:-2..	 only sticky entries in those three turns
 
 EXAMPLES
 
-    maia history prune --assistant --reduce 0-10 12 15-20
-      Prune assistant messages in specified ranges by reducing content.
+    maia history prune --assistant --reduce 0..10 12 15..20
+      Prune assistant messages in specified global-index ranges by reducing content.
 
     maia history prune --tool --cut last
-      Cut tool messages in the last entry.
+      Cut the last entry if it is a tool message.
 
     maia history prune --user --edit
       Edit last user message in the full history.
@@ -126,19 +231,30 @@ EXAMPLES
 
 NOTES
 
-  Range syntax:
-    n-m       entries n through m (inclusive)
-    n-        entries n through end
-    -n        first (n+1) entries
-    n         entry n (same as n-n)
-    - or ""   the entire history
-    last      the last entry
-    last-1    the 2 last entries
-    all       the entire history
-    prompt    the last user input
-    turn      entries from last user input to the end
+  Entry indexes are permanent. Deleting an entry does not change
+  the indexes of the remaining entries, so numeric ranges may contain
+  gaps and select only entries that still exist. Index numbers start
+  at zero (0).
 
-  Role flags specify which type of entries to operate on.
   Pruning modes differ per role (see documentation).
-  Multiple ranges can be specified for batch pruning.
+
+  Summary records are inserted in history order before, between, or after selected entries:
+    {
+      "type": "summary",
+      "first_index": N,
+      "last_index": N,
+      "turns": {
+        "visible": N,
+        "hidden": N,
+        "omitted": N
+      },
+      "entries": {
+        "visible": N,
+        "hidden": N,
+        "omitted": N
+      }
+    }
+  Summary categories are exclusive. Entries excluded by role or state filters
+  count as omitted regardless of their hidden flag. Entries excluded only by a
+  selector range count as visible or hidden. Turn counts use user entries only.
 

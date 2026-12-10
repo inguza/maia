@@ -1,22 +1,8 @@
-[1] assistant#0 <dateandtime>-8d4380c3
-----------------------------------------
-First some description line.
-Here is some sample text with a fenced file:
-<<BLOCK #0: pruned>>
-<<Original text reference: <dateandtime>-<extraref>>>
-
-[3] assistant#1 <dateandtime>-b45961cc
+[1] assistant#0 <dateandtime>-b45961cc
 ----------------------------------------
 Assistant response 1
 
-[5] assistant#2 <dateandtime>-d138ca5e
+[3] assistant#1 <dateandtime>-d138ca5e
 ----------------------------------------
 Assistant response 2
-
-[7] assistant#3 <dateandtime>-8d4380c3
-----------------------------------------
-First some description line.
-Here is some sample text with a fenced file:
-<<BLOCK #3: pruned>>
-<<Original text reference: <dateandtime>-<extraref>>>
 

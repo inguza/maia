@@ -17,21 +17,20 @@ Manage and manipulate the command history.
 
 COMMANDS
 
-  show [options] [show-role-options] [<range>]
-    Display entries in the given range, filtered by role(s).
-    --sticky displays all entries marked sticky, regardless of range.
+  show [filters] [<selector> ...]
+    Display the selection. With no selection the default is the last turn.
 
-  sticky [<range>]
-    Always load entries alongside the requested history range in the web UI.
+  sticky [filters] [<selector> ...]
+    Mark selected entries as always loaded/shown in the UI.
 
-  unsticky [<range>]
-    Stop always loading entries in the web UI.
+  unsticky [filters] [<selector> ...]
+    Mark selected entries as no longer always loaded/shown UI.
 
-  retain [<range>]
-    Preserve entries through compaction and exclude them from the summary request.
+  retain [filters] [<selector> ...]
+    Preserve selected entries through compaction, prune, delete and hide.
 
-  unretain [<range>]
-    Stop preserving entries through compaction.
+  unretain [filters] [<selector> ...]
+    Stop preserving selected entries through compaction, prune, delete and hide.
 
   pop [options] [<n>]
     Remove & print last n entries (default 1).
@@ -43,36 +42,49 @@ COMMANDS
 
     NOTE! Does not have any safety checks. Use with care.
 
-  delete [<range>]
-    Delete entries in n–m inclusive for given range.
+  delete [filters] [<selector> ...]
+    Delete entries selected by the union of selectors. Does not affect retained entries.
 
-  hide [<range>]
-    Hide entries in n–m inclusive for given range.
+    NOTE! Does not have any safety checks. Use with care.
 
-  unhide [<range>]
-    Make entries in n–m inclusive for given range.
+  hide [filters] [<selector> ...]
+    Hide selected entries. Does not affect retained entries.
+
+  unhide [filters] [<selector> ...]
+    Unhide selected entries.
 
   replace <index>
-    Replace the content of one history entry. Replacement content is read from stdin.
+    Replace the entry with the given permanent global index. Replacement content is read from stdin.
 
   run <tool-call-id>
     Run a saved tool call again and replace its matching tool result.
 
-  prune [role-option] [--reduce|--edit|--cut] [<role range>...]
-    Prune history entries by role and mode.
+  prune [--reduce|--edit|--cut] [filters] [<selector> ...]
+    Prune selected entries. Does not affect retained entries.
 
-    NOTE! If role-option is not specified, --assistant is assumed.
-    NOTE! If range is omitted, last entry of the selected role is pruned.
+    --cut
+      Replace entire message with a placeholder during pruning.
 
-  restore
-    Restore the entry as it was before it was pruned. Will also unhide it.
+    --edit
+      Edit messages in an editor during pruning.
 
-  search [show-role-options] [options] <keyword>
-    Find entries containing keyword.
+    --reduce
+      Replace large blocks with a placeholder during pruning.
 
-  summarize|compact
-    Summarize the whole conversation history. The whole history will replaced
-    by a summary request and an assistant response containing the summary.
+  restore [filters] [<selector> ...]
+    Restore selected entries as they were before pruning. Will also unhide them.
+
+  search [filters] [<selector> ...] [--] <keyword...>
+    Find entries containing the keyword text within the union of selected entries.
+    With no selector, search all entries. Use -- before keyword text that could
+    also be parsed as a selector.
+
+  summarize|compact [filters] [<selector> ...]
+    Summarize the selected entries. The selected history is sent as context and,
+    after a successful response, selected non-retained entries are hidden. Retained
+    entries may be included in the summary but are not hidden.
+
+  TODO: [filters] [<selector> ...] not yet implemented.
 
   verify
     Verify that the history content is correct. Will print problematic entries.
@@ -81,53 +93,146 @@ COMMANDS
     Repair incorrect history entries.
 
   clear
-    Wipe the active history.
+    Remove all entries from the active history while preserving permanent index counters.
+
+    NOTE! Affects retained entries too.
+
+  wipe
+    Remove all entries and reset permanent index counters. Use for internal testing.
+
+    NOTE! Affects retained entries too.
+
 
 OPTIONS
 
   -h, --help
     Show this help message and exit.
 
-  --cut
-    Replace entire message with a placeholder during pruning.
-
-  --edit
-    Edit messages in an editor during pruning.
-
-  --reduce
-    Replace large blocks with a placeholder during pruning.
-
   --raw, --json
     Print in json format. Applicable to show, search, pop and top.
 
-  Show role options:
 
-  -a, --assistant
-    Assistant messages only.
+FILTERS
 
-  -u, --user
-    User messages only.
+  Positive role filters combine with OR.
 
-  Role options:
+  -a, --assistant     Include assistant messages.
+  -u, --user          Include user messages.
+  -t, --tool, --tools Include tool messages.
+  -r, --reasoning     Include reasoning messages.
 
-  -a, --assistant, -u, --user
-    See show role options above.
+  Negative role filters exclude roles.
 
-  -t, --tool
-    Tool messages only.
+  --not-user          Exclude user messages.
+  --not-assistant     Exclude assistant messages.
+  --not-tool(s)       Exclude tool messages.
+  --not-reasoning     Exclude reasoning messages.
 
-  -r, --reasoning
-    Reasoning messages only.
+  If positive and negative role filters are mixed, include the union of positive
+  roles, then exclude the negative roles. With no role filter, all roles qualify.
 
-  If multiple role flags are provided, pruning will error.
+  State filters combine with AND.
+
+    --sticky / --not-sticky
+    --hidden / --not-hidden (--visible)
+    --retained / --not-retained
+
+
+SELECTORS
+
+  Selector syntax:
+    <selector1> [<selector2> [...]]
+
+  Each selector has the syntax:
+    [specifier[:specifier]]:[numeric range]
+    [numeric range]
+    [specifier[:specifier]]
+
+  Omitted range bounds are allowed. A specifier followed by a colon and no range,
+  such as user:, uses that specifier's default range. Multiple selectors are combined
+  as a union; filters narrow that union. Numeric selectors match permanent indexes.
+  Deleted entries are absent and do not renumber the remaining entries. Relative selectors
+  such as last use history order. The canonical range separator is '..'.
+
+  Multiple selectors are joined together in the history order.
+
+  Numeric range syntax:
+    [n][..[m]]
+
+    n..m                 positions n through m, inclusive
+    n..                  positions n through the last existing entry
+    ..m                  from the start through position m
+
+  n and m can have the following values:
+
+    p			 entry with position p, starting from 0
+    [s]-q		 entry q positions before s
+    s			 list end specifier (default to last)
+
+  Position means the permanent entry index number in the selected sequence. Deleted
+  entries are counted.
+
+  An index specifier tell the type of index used:
+    global (default)     Use global position (default if not specified)
+    <role>		 Use that role's position sequence (user, assistant, tool, reasoning)
+    turn                 select turns by their starting user entry's user position
+
+  A turn selector's position identifies its starting user entry by user position.
+  It selects that user entry and all following assistant, tool, and reasoning
+  entries up to, but not including, the next user entry. If a user entry is
+  deleted, remaining entries are grouped using the user entries still present.
+
+  The list end specifier (s above) tell where the last entry is:
+
+    last (default)	 the last not-deleted entry
+    end			 the last index
+    next		 where the next entry will be added (end + 1)
+
+  It is also possible to specify the type of entries to select:
+    sticky               sticky entries
+    non-sticky		 non sticky entries
+    hidden		 hidden entries
+    non-hidden		 not hidden entries
+    retained		 retained entries
+    non-retained	 not retained entries
+
+  For the show subcommand it is also possible to specify:
+    summary    		  Insert count summaries for entries omitted by the other selectors.
+
+  Aliases		 Alias of
+    last		 last-0 (the last entry)
+    end			 end-0
+    next		 next-0
+    visible		 non-hidden
+    turn		 turn-0 if before .. and last:turn-0 after ..
+    prompt               user:last-0
+    all			 ..
+
+  Defaults:
+    With no selector, show defaults to the last turn and all other subcommands
+    default to all entries.
+
+
+  all sticky entries, use 'sticky' or 'all --sticky'. Multiple selectors are
+  combined as a union, duplicates are removed, and results remain in conversation
+  order.
+
+  Selection examples:
+
+  last			 -0..-0 (the last non-deleted entry)
+  turn			 the last turn
+  turn:-2..		 the last three turns (or fewer if some are deleted)
+  user:0..15		 User entries with user index 0 to and including 15
+  sticky turn:-2..	 all sticky entries plus the last three turns
+  --sticky turn:-2..	 only sticky entries in those three turns
 
 EXAMPLES
 
-    maia history prune --assistant --reduce 0-10 12 15-20
-      Prune assistant messages in specified ranges by reducing content.
+    maia history prune --assistant --reduce 0..10 12 15..20
+      Prune assistant messages in specified global-index ranges by reducing content.
 
     maia history prune --tool --cut last
-      Cut tool messages in the last entry.
+      Cut the last entry if it is a tool message.
 
     maia history prune --user --edit
       Edit last user message in the full history.
@@ -136,59 +241,394 @@ EXAMPLES
 
 NOTES
 
-  Range syntax:
-    n-m       entries n through m (inclusive)
-    n-        entries n through end
-    -n        first (n+1) entries
-    n         entry n (same as n-n)
-    - or ""   the entire history
-    last      the last entry
-    last-1    the 2 last entries
-    all       the entire history
-    prompt    the last user input
-    turn      entries from last user input to the end
+  Entry indexes are permanent. Deleting an entry does not change
+  the indexes of the remaining entries, so numeric ranges may contain
+  gaps and select only entries that still exist. Index numbers start
+  at zero (0).
 
-  Role flags specify which type of entries to operate on.
   Pruning modes differ per role (see documentation).
-  Multiple ranges can be specified for batch pruning.
+
+  Summary records are inserted in history order before, between, or after selected entries:
+    {
+      "type": "summary",
+      "first_index": N,
+      "last_index": N,
+      "turns": {
+        "visible": N,
+        "hidden": N,
+        "omitted": N
+      },
+      "entries": {
+        "visible": N,
+        "hidden": N,
+        "omitted": N
+      }
+    }
+  Summary categories are exclusive. Entries excluded by role or state filters
+  count as omitted regardless of their hidden flag. Entries excluded only by a
+  selector range count as visible or hidden. Turn counts use user entries only.
 
 EOF
     exit 0
 }
 
-# Global readonly variable for jq filter to add indexes
-readonly jq_add_indexes='
-  [ foreach .[] as $item (
-      { index: -1, user: 0, assistant: 0, tool: 0 };
-      .index += 1
-      | {
-          value: $item,
-          index: (.index),
-          user_index: (if $item.role == "user" then .user else null end),
-          assistant_index: (if $item.role == "assistant" then .assistant else null end),
-          tool_index: (if $item.role == "tool" then .tool else null end),
-          reasoning_index: (if $item.role == "reasoning" then .reasoning else null end),
-          user: (if $item.role == "user" then .user + 1 else .user end),
-          assistant: (if $item.role == "assistant" then .assistant + 1 else .assistant end),
-          tool: (if $item.role == "tool" then .tool + 1 else .tool end),
-          reasoning: (if $item.role == "reasoning" then .reasoning + 1 else .reasoning end)
-        }
-    ) ]
-  | map(
-      .value
-      + { index: .index }
-      + (if .value.role == "user" then { user_index: .user_index }
-         elif .value.role == "assistant" then { assistant_index: .assistant_index }
-         elif .value.role == "tool" then { tool_index: .tool_index }
-         elif .value.role == "reasoning" then { reasoning_index: .reasoning_index }
-         else {} end)
-    )
-'
+# Translate a selector into a jq expression returning current array positions.
+# Range arithmetic is performed on permanent indexes, not compacted array offsets.
+history_endpoint_jq() {
+    local endpoint="$1" maximum="$2" next_index="$3" offset=0
+    if [[ "$endpoint" == "MAX" ]]; then
+        echo "$maximum"
+    elif [[ "$endpoint" =~ ^-([0-9]+)$ ]]; then
+        echo "(${maximum} - ${BASH_REMATCH[1]})"
+    elif [[ "$endpoint" =~ ^(last|end|next)(-([0-9]+))?$ ]]; then
+        if [[ -n "${BASH_REMATCH[3]}" ]]; then
+            offset="${BASH_REMATCH[3]}"
+        fi
+        case "${BASH_REMATCH[1]}" in
+            last)
+                echo "(${maximum} - ${offset})"
+                ;;
+            end)
+                echo "(${next_index} - 1 - ${offset})"
+                ;;
+            next)
+                echo "(${next_index} - ${offset})"
+                ;;
+        esac
+    elif [[ "$endpoint" =~ ^[0-9]+$ ]]; then
+        echo "$endpoint"
+    else
+        return 1
+    fi
+}
 
-prune_content() {
-    local content="$1" idx="$2"
-    # Call prune.pl with idx as argument, pass content via stdin, capture output
-    printf '%s' "$content" | "$MAIA_CORE_LIB_DIR/prune.pl" "$idx"
+range_defaults() {
+    local raw="$1" index_field="index" turn_mode=0
+    local -a parts=() state_tests=() range_parts=()
+    local part range="" max_expr start_expr end_expr start="" end="" state
+
+    if [[ "$raw" == *: ]]; then
+        raw="${raw%:}"
+    fi
+    IFS=: read -r -a parts <<< "$raw"
+    for part in "${parts[@]}"; do
+        case "$part" in
+            global)
+                index_field="index"
+                ;;
+            user|assistant|tool|reasoning)
+                index_field="${part}_index"
+                ;;
+            turn)
+                turn_mode=1
+                index_field="user_index"
+                ;;
+            sticky)
+                state_tests+=(".sticky == true")
+                ;;
+            non-sticky)
+                state_tests+=(".sticky != true")
+                ;;
+            hidden)
+                state_tests+=(".hidden == true")
+                ;;
+            non-hidden)
+                state_tests+=(".hidden != true")
+                ;;
+            retained)
+                state_tests+=(".retain == true")
+                ;;
+            non-retained)
+                state_tests+=(".retain != true")
+                ;;
+            *)
+                if [[ -z "$range" ]]; then
+                    range="$part"
+                else
+                    die "Invalid history selector '$raw'."
+                fi
+                ;;
+        esac
+    done
+
+    if [[ -z "$range" ]]; then
+        if (( turn_mode )); then
+            range="last"
+        else
+            range=".."
+        fi
+    fi
+    if [[ "$range" == ".." ]]; then
+        start="0"
+        end="MAX"
+    elif [[ "$range" == *..* ]]; then
+        if [[ "$range" == *..*..* ]]; then
+            die "Invalid history range '$range'."
+        fi
+        start="${range%%..*}"
+        end="${range#*..}"
+        if [[ -z "$start" ]]; then
+            start="0"
+        fi
+        if [[ -z "$end" ]]; then
+            end="MAX"
+        fi
+    else
+        start="$range"
+        end="$range"
+    fi
+
+    if [[ "$start" != "0" && ! "$start" =~ ^[0-9]+$ && ! "$start" =~ ^(last|end|next)(-[0-9]+)?$ && ! "$start" =~ ^-[0-9]+$ ]]; then
+        die "Invalid history range '$range'."
+    fi
+    if [[ "$end" != "MAX" && ! "$end" =~ ^[0-9]+$ && ! "$end" =~ ^(last|end|next)(-[0-9]+)?$ && ! "$end" =~ ^-[0-9]+$ ]]; then
+        die "Invalid history range '$range'."
+    fi
+
+    local counter_name="${index_field%_index}"
+    if [[ "$index_field" == "index" ]]; then
+        counter_name="global"
+    fi
+    # last uses the greatest existing position; end/next use the permanent counter.
+    local base="(. as \$history | ([\$history[] | .${index_field}? | select(type == \"number\")] | max // -1) as \$max | \$envelope.next_index.${counter_name} as \$next"
+    start_expr="$(history_endpoint_jq "$start" '$max' '$next')"
+    end_expr="$(history_endpoint_jq "$end" '$max' '$next')"
+
+    local state_expr="true"
+    for state in "${state_tests[@]}"; do
+        state_expr+=" and ($state)"
+    done
+
+    if (( turn_mode )); then
+        echo "${base} | ([\$history | to_entries[] | select(.value.role == \"user\" and (.value.user_index // -1) >= ${start_expr} and (.value.user_index // -1) <= ${end_expr}) | .key]) as \$starts | [\$starts[] as \$start | ([\$history | to_entries[] | select(.value.role == \"user\" and .key > \$start) | .key] | first // (\$history | length)) as \$finish | range(\$start; \$finish)] | unique | map(. as \$position | select(\$history[\$position] | ${state_expr}) | \$position))"
+    else
+        echo "${base} | [\$history | to_entries[] | select((.value.${index_field} // -1) >= ${start_expr} and (.value.${index_field} // -1) <= ${end_expr}) | .key] | map(. as \$position | select(\$history[\$position] | ${state_expr}) | \$position))"
+    fi
+}
+
+# Role and entry-state options are filters applied after selector union.
+history_reset_filters() {
+    history_include_roles=()
+    history_exclude_roles=()
+    history_require_flags=()
+    history_forbid_flags=()
+}
+
+history_add_filter() {
+    local option="$1" role="" flag=""
+    case "$option" in
+        -u|--user)
+            role="user"
+            ;;
+        -a|--assistant)
+            role="assistant"
+            ;;
+        -t|--tool|--tools)
+            role="tool"
+            ;;
+        -r|--reasoning)
+            role="reasoning"
+            ;;
+        --not-user)
+            history_exclude_roles+=(user)
+            return 0
+            ;;
+        --not-assistant)
+            history_exclude_roles+=(assistant)
+            return 0
+            ;;
+        --not-tool|--not-tools)
+            history_exclude_roles+=(tool)
+            return 0
+            ;;
+        --not-reasoning)
+            history_exclude_roles+=(reasoning)
+            return 0
+            ;;
+        --sticky)
+            flag="sticky"
+            ;;
+        --not-sticky)
+            flag="not-sticky"
+            ;;
+        --hidden)
+            flag="hidden"
+            ;;
+        --not-hidden|--visible)
+            flag="not-hidden"
+            ;;
+        --retained)
+            flag="retained"
+            ;;
+        --not-retained)
+            flag="not-retained"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+    if [[ -n "$role" ]]; then
+        history_include_roles+=("$role")
+    elif [[ "$flag" == not-* ]]; then
+        history_forbid_flags+=("${flag#not-}")
+    else
+        history_require_flags+=("$flag")
+    fi
+    return 0
+}
+
+history_filter_expression() {
+    local -a clauses=() roles=()
+    local role flag role_json i joined
+
+    if (( ${#history_include_roles[@]} > 0 )); then
+        for role in "${history_include_roles[@]}"; do
+            if [[ " ${roles[*]} " != *" $role "* ]]; then
+                roles+=("$role")
+            fi
+        done
+        role_json='['
+        for role in "${roles[@]}"; do
+            if [[ "$role_json" != '[' ]]; then
+                role_json+=','
+            fi
+            role_json+="\"$role\""
+        done
+        role_json+=']'
+        clauses+=("($role_json | index(\$entry.role)) != null")
+    fi
+
+    roles=()
+    for role in "${history_exclude_roles[@]}"; do
+        if [[ " ${roles[*]} " != *" $role "* ]]; then
+            roles+=("$role")
+        fi
+    done
+    if (( ${#roles[@]} > 0 )); then
+        role_json='['
+        for role in "${roles[@]}"; do
+            if [[ "$role_json" != '[' ]]; then
+                role_json+=','
+            fi
+            role_json+="\"$role\""
+        done
+        role_json+=']'
+        clauses+=("($role_json | index(\$entry.role)) == null")
+    fi
+
+    for flag in "${history_require_flags[@]}"; do
+        case "$flag" in
+            sticky)
+                clauses+=("\$entry.sticky == true")
+                ;;
+            hidden)
+                clauses+=("\$entry.hidden == true")
+                ;;
+            retained)
+                clauses+=("\$entry.retain == true")
+                ;;
+        esac
+    done
+    for flag in "${history_forbid_flags[@]}"; do
+        case "$flag" in
+            sticky)
+                clauses+=("\$entry.sticky != true")
+                ;;
+            hidden)
+                clauses+=("\$entry.hidden != true")
+                ;;
+            retained)
+                clauses+=("\$entry.retain != true")
+                ;;
+        esac
+    done
+    if (( ${#clauses[@]} == 0 )); then
+        echo true
+        return
+    fi
+    joined="${clauses[0]}"
+    for ((i=1; i<${#clauses[@]}; i++)); do
+        joined+=" and ${clauses[$i]}"
+    done
+    echo "$joined"
+}
+
+history_is_selector() {
+    local value="$1" part range_seen=0
+    local -a parts=()
+
+    if [[ "$value" == *: && -n "${value%:}" ]]; then
+        value="${value%:}"
+    fi
+    if [[ "$value" == "all" || "$value" == ".." ||
+          "$value" == "sticky" || "$value" == "last" || "$value" == "end" ||
+          "$value" == "next" || "$value" == "turn" || "$value" == "prompt" ||
+          "$value" == "visible" || "$value" == "summary" ]]; then
+        return 0
+    fi
+    IFS=: read -r -a parts <<< "$value"
+    for part in "${parts[@]}"; do
+        case "$part" in
+            global|user|assistant|tool|reasoning|turn|sticky|non-sticky|hidden|non-hidden|retained|non-retained|visible|all|prompt|summary)
+                :
+                ;;
+            *)
+                if (( range_seen )) || [[ ! "$part" =~ ^([0-9]+|last|end|next)(-[0-9]+)?(\.\.([0-9]+|last|end|next|-[0-9]+)?(-[0-9]+)?)?$ && ! "$part" =~ ^-[0-9]+\.\.$ ]]; then
+                    return 1
+                fi
+                range_seen=1
+                ;;
+        esac
+    done
+    return 0
+}
+
+history_parse_selection_args() {
+    history_reset_filters
+    history_selectors=()
+    local arg
+    for arg in "$@"; do
+        if history_add_filter "$arg"; then
+            continue
+        fi
+        history_is_selector "$arg" || die "Invalid history selector or filter '$arg'."
+        history_selectors+=("$arg")
+    done
+}
+
+history_selection_expression() {
+    local history_file="$1"
+    shift
+    local -a selectors=("$@")
+    if (( ${#selectors[@]} == 0 )); then
+        selectors=(..)
+    fi
+    local selector expression union="" filter
+    for selector in "${selectors[@]}"; do
+        if [[ "$selector" == "all" ]]; then
+            selector=".."
+        elif [[ "$selector" == "prompt" ]]; then
+            selector="user:last"
+        else
+            selector="${selector/#prompt:/user:}"
+            selector="${selector//:prompt/:user}"
+        fi
+        if [[ "$selector" == "visible" ]]; then
+            selector="non-hidden"
+        else
+            selector="${selector/#visible:/non-hidden:}"
+            selector="${selector//:visible/:non-hidden}"
+        fi
+        if ! expression="$(range_defaults "$selector")"; then
+            return 1
+        fi
+        if [[ -n "$union" ]]; then
+            union+=", "
+        fi
+        union+="(\$entries | ${expression})[]"
+    done
+    filter="$(history_filter_expression)"
+    echo "(. as \$envelope | .entries as \$entries | [${union}] | unique | sort | map(. as \$position | \$entries[\$position] as \$entry | select(${filter}) | \$position))"
 }
 
 add_original_reference() {
@@ -206,23 +646,25 @@ add_original_reference() {
 # separated from its assistant tool call. The selected range is evaluated
 # against indexed history, then the update is committed under the history lock.
 history_update_tool_relationships() {
-    local history_file="$1" action="$2" raw_range="$3"
+    local history_file="$1" action="$2"
+    shift 2
     local slice
-    slice="$(range_defaults "$raw_range")"
+    slice="$(history_selection_expression "$history_file" "$@")"
 
     acquire_lock "${history_file}.lock" ""
-    local indexed_history
-    if ! indexed_history="$(jq "$jq_add_indexes" "$history_file")"; then
+    local history_json indexed_history
+    if ! history_json="$(jq '.' "$history_file")"; then
         release_lock "${history_file}.lock"
         return 1
     fi
+    indexed_history="$(jq '.entries' <<<"$history_json")"
 
     local selected_indexes
-    if ! selected_indexes="$(jq "[.[${slice}][] | .index]" <<<"$indexed_history")"; then
+    if ! selected_indexes="$(jq "$slice" <<<"$history_json")"; then
         release_lock "${history_file}.lock"
         return 1
     fi
-    if [[ "$action" == "hide" ]]; then
+    if [[ "$action" == "hide" || "$action" == "delete" ]]; then
         if ! selected_indexes="$(jq --argjson indexes "$selected_indexes" '
             . as $messages
             | [ $indexes[] as $index
@@ -326,7 +768,7 @@ history_update_tool_relationships() {
         --arg action "$action" \
         --argjson indexes "$selected_indexes" \
         --argjson call_ids "$selected_call_ids" '
-        to_entries
+        .entries |= (to_entries
         | map(
             .key as $index
             | .value as $item
@@ -353,6 +795,7 @@ history_update_tool_relationships() {
               elif $selected then
                 empty
               elif $item.role == "tool"
+                   and $item.retain != true
                    and ($call_ids | index($item.tool_call_id)) != null
               then
                     $item + {hidden: true}
@@ -360,25 +803,27 @@ history_update_tool_relationships() {
                     $item
               end
         )
+    )
     ' || status=$?
     release_lock "${history_file}.lock"
     return "$status"
 }
 
 history_restore_range() {
-    local history_file="$1" raw_range="$2"
+    local history_file="$1"
+    shift
     local slice
-    slice="$(range_defaults "$raw_range")"
-
+    slice="$(history_selection_expression "$history_file" "$@")"
     acquire_lock "${history_file}.lock" ""
-    local indexed_history
-    if ! indexed_history="$(jq "$jq_add_indexes" "$history_file")"; then
+    local history_json indexed_history
+    if ! history_json="$(jq '.' "$history_file")"; then
         release_lock "${history_file}.lock"
         return 1
     fi
+    indexed_history="$(jq '.entries' <<<"$history_json")"
 
     local selected_indexes
-    if ! selected_indexes="$(jq "[.[${slice}][] | .index]" <<<"$indexed_history")"; then
+    if ! selected_indexes="$(jq "$slice" <<<"$history_json")"; then
         release_lock "${history_file}.lock"
         return 1
     fi
@@ -438,7 +883,7 @@ history_restore_range() {
 
     local status=0
     json_modify "$history_file" --argjson indexes "$selected_indexes" \
-        "${jq_add_indexes} | ${restore_filter} | map(del(.index, .user_index, .assistant_index, .tool_index, .reasoning_index))" || status=$?
+        ".entries |= (${restore_filter})" || status=$?
     release_lock "${history_file}.lock"
     return "$status"
 }
@@ -453,7 +898,7 @@ history_run_tool() {
     local call_record result_count
     acquire_lock "${history_file}.lock" ""
     if ! call_record="$(jq -c --arg id "$call_id" '
-        . as $messages
+        .entries as $messages
         | [ $messages[]
             | select(.role == "assistant" and .hidden != true and .call_pruned != true)
             | .tool_calls[]?
@@ -471,7 +916,7 @@ history_run_tool() {
         warn "No unique, unpruned assistant tool call found for '$call_id'."
         return 1
     fi
-    result_count="$(jq --arg id "$call_id" '[.[] | select(.role == "tool" and .tool_call_id == $id)] | length' "$history_file")" || {
+    result_count="$(jq --arg id "$call_id" '[.entries[] | select(.role == "tool" and .tool_call_id == $id)] | length' "$history_file")" || {
         release_lock "${history_file}.lock"
         warn "Unable to read tool result from history."
         return 1
@@ -509,7 +954,7 @@ history_run_tool() {
     acquire_lock "${history_file}.lock" ""
     local still_matches
     if ! still_matches="$(jq --arg id "$call_id" --arg name "$func_name" --arg arguments "$func_args" '
-        . as $messages
+        .entries as $messages
         | {
             calls: [ $messages[]
                 | select(.role == "assistant" and .hidden != true and .call_pruned != true)
@@ -535,7 +980,7 @@ history_run_tool() {
 
     local update_status=0
     json_modify "$history_file" --arg id "$call_id" --rawfile output "$output_file" '
-        map(
+        .entries |= map(
             if .role == "tool" and .tool_call_id == $id then
                 (if has("backup") then . else
                     .backup = ({ }
@@ -558,87 +1003,67 @@ history_run_tool() {
 }
 
 history_prune() {
-    local role=""
-    local -a ranges=()
+    local role
+    local -a selection_args=() selectors=()
+    local -a history_selectors=() history_include_roles=() history_exclude_roles=()
+    local -a history_require_flags=() history_forbid_flags=()
 
-    # Default mode from config
+    # Default mode from config; mode options may appear among filters/selectors.
     local mode=$(get_setting "prune_mode")
-
-    # Parse flags before ranges
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            -a|--assistant|-t|--tool|-u|--user|-r|--reasoning)
-                if [[ -n "$role" ]]; then
-                    die "Only one of --assistant, --tool, --user, or --reasoning can be specified."
-                fi
-                role="${1#--}"
-                shift
-                ;;
             --reduce|--edit|--cut)
                 mode="${1#--}"
                 shift
                 ;;
             --)
                 shift
+                selection_args+=("$@")
                 break
                 ;;
             *)
-                break
+                selection_args+=("$1")
+                shift
                 ;;
         esac
     done
-
-    # If no role specified, default to assistant
-    if [[ -z "$role" ]]; then
-        role="assistant"
+    history_parse_selection_args "${selection_args[@]}"
+    selectors=("${history_selectors[@]}")
+    if (( ${#selectors[@]} == 0 )); then
+        selectors=(..)
     fi
-
-    # Collect all positional range arguments
-    while [[ $# -gt 0 ]]; do
-        ranges+=("$1")
-        shift
-    done
-
-    # Default single range if none given
-    if (( ${#ranges[@]} == 0 )); then
-        ranges+=("last")
-    fi
-
     local history_file="$(resolve_history_meta)"
+    local selection_expression
+    selection_expression="$(history_selection_expression "$history_file" "${selectors[@]}")"
 
     acquire_lock "${history_file}.lock"
-    # Load full history with indexes
-    local history_json=$(jq "$jq_add_indexes" "$history_file")
+    # Resolve selectors against the full history envelope, then use the
+    # selected permanent indexes while pruning the entries array.
+    local history_json=$(jq '.' "$history_file")
+    local selected_positions selected_indexes
+    selected_positions="$(jq "$selection_expression" <<<"$history_json")" || {
+        release_lock "${history_file}.lock"
+        return 1
+    }
+    selected_indexes="$(jq --argjson positions "$selected_positions" '[.entries as $entries | $positions[] | $entries[.] | select(.retain != true) | .index]' <<<"$history_json")" || {
+        release_lock "${history_file}.lock"
+        return 1
+    }
 
-    # We work on a temporary file with indexes present
-
-    # For each range, process pruning
     local tmpfile=$(mktemp)
-    echo "$history_json" > "$tmpfile"
-    local range
-    for range in "${ranges[@]}"; do
-        local jq_slice=$(range_defaults "$range" "$role")
-        # Select entries in range and role
-	local entries=$(jq --arg role "$role" '
-	   map(select(.role == $role)) | .['"$jq_slice"']
-	   ' "$tmpfile")
+    jq '.entries' <<<"$history_json" > "$tmpfile"
+    local jq_select='. as $history | [$history[] as $entry | select(($indexes | index($entry.index)) != null) | $entry]'
+    for role in user assistant tool reasoning; do
+        local entries=$(jq --arg role "$role" --argjson indexes "$selected_indexes" "$jq_select | map(select(.role == \$role))" "$tmpfile")
         local count=$(jq 'length' <<<"$entries" | read_file)
         if [[ $count == 0 ]]; then
-            info "No entries of role '$role' in range '$range' to prune."
             continue
         fi
 	# Make a backup of all potentially updated entries
-	json_modify "$tmpfile" '
-	  . as $history
-	  | ($history
-	      | map(select(.role == "'"$role"'"))
-	      | .['"$jq_slice"']
-	      | map(.index)
-	    ) as $indexes
-	  | $history
-	  | map(
+	json_modify "$tmpfile" --arg role "$role" --argjson indexes "$selected_indexes" '
+	  map(
 	      .index as $index |
-	      if ($indexes | index($index)) != null and (has("backup") | not) then
+	      if .role == $role and ($indexes | index($index)) != null and (has("backup") | not) then
 	        .backup = (
 		  {}
 		  + (if has("content") then {content: .content} else {} end)
@@ -696,11 +1121,11 @@ history_prune() {
 		    # tool responses so the API still accept requests.
 		    json_modify "$tmpfile" '
 		      . as $messages |
-		      ($messages['"$global_index"'].tool_calls // [] | map(.id)) as $pruned_ids |
+		      (($messages | map(select(.index == '"$global_index"')) | .[0].tool_calls) // [] | map(.id)) as $pruned_ids |
 		      map(
 		        if .index == '"$global_index"' then
 			   del(.tool_calls)
-			elif .role == "tool" and
+			elif .role == "tool" and .retain != true and
 			     (.tool_call_id as $id | ($pruned_ids | index($id)) != null) then
 			  . + {hidden: true, call_pruned: true}
 			else
@@ -728,11 +1153,10 @@ history_prune() {
                 fi
                 rm -f "$edit_tmp"
             elif [[ "$mode" == "reduce" ]]; then
-                # Reduce mode:
-                # - For content: prune large blocks using prune_content()
-                # - For tool_calls (only for assistant role): remove arguments for each function call, keep function names and IDs
+                # Reduce content directly with prune.pl.
+                # For assistant tool_calls, remove arguments while keeping function names and IDs.
                 if [[ "$role" == "assistant" && -n "$orig_content" ]] ; then
-                    new_content=$(prune_content "$orig_content" "$i")
+                    new_content=$(printf '%s' "$orig_content" | "$MAIA_CORE_LIB_DIR/prune.pl" "$i")
                 fi
                 if [[ "$role" == "assistant" && -n "$orig_tool_calls" ]] ; then
 		    # If the string is less than 16 chacters there is no point to prune because the
@@ -782,37 +1206,50 @@ history_prune() {
     done
 
     # Write final updated history
-    jq 'map(del(.index, .user_index, .assistant_index, .tool_index))' "$tmpfile" > "$history_file"
+    json_modify "$history_file" --slurpfile updated "$tmpfile" '.entries = $updated[0]'
     rm -f "$tmpfile"
     release_lock "${history_file}.lock"
-    info "Pruning done for role '$role' in ranges: ${ranges[*]} with mode '$mode'."
+    info "Pruning done for selected entries '${selectors[*]}' with mode '$mode'."
 }
 
 
 history_update_flag_range() {
-    local history_file="$1" action="$2" raw_range="$3"
+    local history_file="$1" action="$2"
+    shift 2
     local flag enabled slice
     case "$action" in
-        sticky|unsticky) flag="sticky" ;;
-        retain|unretain) flag="retain" ;;
-        *) warn "Unknown history flag action '$action'."; return 1 ;;
+        sticky|unsticky)
+            flag="sticky"
+            ;;
+        retain|unretain)
+            flag="retain"
+            ;;
+        *)
+            warn "Unknown history flag action '$action'."
+            return 1
+            ;;
     esac
-    if [[ "$action" == "sticky" || "$action" == "retain" ]]; then enabled="on"; else enabled="off"; fi
-    slice="$(range_defaults "$raw_range")"
+    if [[ "$action" == "sticky" || "$action" == "retain" ]]; then
+        enabled="on"
+    else
+        enabled="off"
+    fi
+    slice="$(history_selection_expression "$history_file" "$@")"
 
     acquire_lock "${history_file}.lock" ""
-    local indexed_history
-    if ! indexed_history="$(jq "$jq_add_indexes" "$history_file")"; then
+    local history_json indexed_history
+    if ! history_json="$(jq '.' "$history_file")"; then
         release_lock "${history_file}.lock"
         return 1
     fi
+    indexed_history="$(jq '.entries' <<<"$history_json")"
     local selected_indexes
-    if ! selected_indexes="$(jq "[.[${slice}][] | .index]" <<<"$indexed_history")"; then
+    if ! selected_indexes="$(jq "$slice" <<<"$history_json")"; then
         release_lock "${history_file}.lock"
         return 1
     fi
     if [[ "$selected_indexes" == "[]" ]]; then
-        info "No history entries in range '${raw_range:-all}'."
+        info "No history entries selected."
         release_lock "${history_file}.lock"
         return 0
     fi
@@ -837,10 +1274,10 @@ history_update_flag_range() {
     fi
     if ! related_indexes="$(jq --argjson indexes "$selected_indexes" --argjson call_ids "$call_ids" '
         . as $messages
-        | ($indexes + [ $messages[]
-            | select((.role == "tool" and (.tool_call_id as $id | ($call_ids | index($id)) != null))
-                or (.role == "assistant" and any(.tool_calls[]?; .id as $id | ($call_ids | index($id)) != null)))
-            | .index
+        | ($indexes + [ $messages | to_entries[]
+            | select((.value.role == "tool" and (.value.tool_call_id as $id | ($call_ids | index($id)) != null))
+                or (.value.role == "assistant" and any(.value.tool_calls[]?; .id as $id | ($call_ids | index($id)) != null)))
+            | .key
           ]) | unique
     ' <<<"$indexed_history")"; then
         release_lock "${history_file}.lock"
@@ -849,7 +1286,7 @@ history_update_flag_range() {
     if [[ "$flag" == "retain" && "$enabled" == "on" ]]; then
         local has_hidden
         if ! has_hidden="$(jq --argjson indexes "$related_indexes" '
-            any(.[]; . as $item | (($indexes | index($item.index)) != null) and $item.hidden == true)
+            any(to_entries[]; . as $entry | (($indexes | index($entry.key)) != null) and $entry.value.hidden == true)
         ' <<<"$indexed_history")"; then
             release_lock "${history_file}.lock"
             return 1
@@ -863,7 +1300,7 @@ history_update_flag_range() {
 
     local status=0
     json_modify "$history_file" --arg flag "$flag" --argjson indexes "$related_indexes" --arg enabled "$enabled" '
-        to_entries
+        .entries |= (to_entries
         | map(
             .key as $index
             | .value as $item
@@ -873,15 +1310,23 @@ history_update_flag_range() {
                 end
               else $item end
           )
+    )
     ' || status=$?
     release_lock "${history_file}.lock"
     return "$status"
 }
 
 handle_history_command() {
+    local -a history_selectors=() history_include_roles=() history_exclude_roles=()
+    local -a history_require_flags=() history_forbid_flags=()
+
     # 1) Help wins
-    [[ "$1" =~ ^-h|--help$ ]] && history_usage
-    [[ "$2" =~ ^-h|--help$ ]] && history_usage
+    if [[ "$1" =~ ^-h|--help$ ]]; then
+        history_usage
+    fi
+    if [[ "$2" =~ ^-h|--help$ ]]; then
+        history_usage
+    fi
 
     # Load merged config
     local scope="session"
@@ -892,45 +1337,41 @@ handle_history_command() {
     local history_file="$(resolve_history_meta)"
     ensure_session_exists
     ensure_history_exists "$history_file"
-
     local cmd="${1:-}"
     case "$cmd" in
 	# No arguments passed → Default to "show" behavior
 	"")
-	    handle_history_command show last # Show last entry
+	    handle_history_command show turn # Show the last turn
 	    ;;
 
 	show)
 	    shift
-	    # if no argument or an explicit empty-string is given, treat it like no-arg
-	    local range="" user_only=0 assistant_only=0 raw_output=0 sticky_only=0
-	    # parse all args
-	    for arg in "$@"; do
+	    local raw_output=0 arg
+	    local -a selectors=()
+	    history_reset_filters
+            for arg in "$@"; do
+                if [[ -z "$arg" ]]; then
+                    continue
+                fi
 		case "$arg" in
-		    -u|--user)       user_only=1         ;;
-		    -a|--assistant)  assistant_only=1    ;;
-		    --raw|--json)    raw_output=1 ;;
-		    --sticky)        sticky_only=1 ;;
-		    # detect any range-like token
-		    prompt|turn*|last|last-*|all) range="$arg" ;;
-		    -|[0-9]|[0-9][0-9]|[0-9][0-9][0-9]|[0-9][0-9][0-9][0-9]|*-[0-9]*|[0-9]*-[0-9]*|[0-9]*-) range="$arg" ;;
+		    --raw|--json)
+                        raw_output=1
+                        ;;
+		    -u|--user|-a|--assistant|-t|--tool|--tools|-r|--reasoning|--not-user|--not-assistant|--not-tool|--not-tools|--not-reasoning|--sticky|--not-sticky|--hidden|--not-hidden|--visible|--retained|--not-retained)
+			history_add_filter "$arg"
+			;;
 		    *)
-			die "Unknown argument '$arg'."
-		    ;;
+                        selectors+=("$arg")
+                        ;;
 		esac
 	    done
-	    # Sticky-only queries ignore the requested range and return every sticky item.
-	    if (( sticky_only )); then range="-"; fi
-	    # default range to "last" if none provided
-	    [[ -z "$range" ]] && range="last"
+            if (( ${#selectors[@]} == 0 )); then
+		selectors=(turn)
+            fi
 	    if (( raw_output )); then
-		# Stream raw JSON directly from jq instead of holding the full array in a
-		# shell variable. The web API can then pass it through without a PHP copy.
-		get_history_entries "$range" "$user_only" "$assistant_only" "$sticky_only"
+		history_show_entries "$history_file" "${selectors[@]}"
 	    else
-		# Human-readable output: format the selected entries.
-		local entries=$(get_history_entries "$range" "$user_only" "$assistant_only" "$sticky_only")
-		printf '%s\n' "$entries" | print_history_entries
+		history_show_entries "$history_file" "${selectors[@]}" | jq -r -f "$MAIA_CORE_LIB_DIR/history-print-summary.jq"
 	    fi
 	    ;;
 
@@ -940,7 +1381,9 @@ handle_history_command() {
 	    local n=1
 	    for arg in "$@"; do
 		case "$arg" in
-		    --raw|--json) raw_output=1 ;;
+		    --raw|--json)
+                        raw_output=1
+                        ;;
 		    *)
 			if [[ "$arg" =~ ^[0-9]+$ ]]; then
 			    n="$arg"
@@ -950,7 +1393,7 @@ handle_history_command() {
 			;;
 		esac
 	    done
-	    local total=$(jq 'length' "$history_file" | read_file)
+	    local total=$(jq '.entries | length' "$history_file" | read_file)
 	    # If total is zero, nothing to pop; just print info and return
 	    if (( total == 0 )); then
 		notice "Nothing to pop from history '$history_name' (history is empty)."
@@ -964,19 +1407,36 @@ handle_history_command() {
 	    if (( n == 0 )); then
 		return
 	    fi
-	    # Get last n entries using get_history_entries with range "-$((n-1))"
-	    # Range syntax: last is last entry, last-1 is last two entries, etc.
-	    local range="last-$((n-1))"
-	    local entries=$(get_history_entries "$range" 0 0)
+	    # pop is count-based: select the final n existing entries in history order,
+	    # independently of gaps in their permanent indexes.
 	    if (( raw_output )); then
-		printf '%s\n' "$entries"
+		jq --argjson n "$n" '
+                    .entries as $entries
+                    | [$entries | to_entries[]
+                       | select(.key >= (($entries | length) - $n))
+                       | .value]
+                ' "$history_file"
 	    else
-		printf '%s\n' "$entries" | print_history_entries
+		jq --argjson n "$n" '
+                    .entries as $entries
+                    | [$entries | to_entries[]
+                       | select(.key >= (($entries | length) - $n))
+                       | .value]
+                ' "$history_file" | jq -r -f "$MAIA_CORE_LIB_DIR/history-print-summary.jq"
 	    fi
 	    # Remove last n entries
 	    local tmp=$(mktemp)
-	    exclusive_json_modify "$history_file" ".[0: -$n]"
-	    info "Popped the last $n entr$([ "$n" -eq 1 ] && echo "y" || echo "ies") from history '$history_name'."
+	    exclusive_json_modify "$history_file" --argjson n "$n" '
+                .entries as $entries
+                | .entries = [$entries | to_entries[]
+                    | select(.key < (($entries | length) - $n))
+                    | .value]
+            '
+            local entry_word="entries"
+            if (( n == 1 )); then
+                entry_word="entry"
+            fi
+            info "Popped the last $n $entry_word from history '$history_name'."
 	    ;;
 
 	top)
@@ -985,7 +1445,9 @@ handle_history_command() {
 	    local n=1
 	    for arg in "$@"; do
 		case "$arg" in
-		    --raw|--json) raw_output=1 ;;
+		    --raw|--json)
+                        raw_output=1
+                        ;;
 		    *)
 			if [[ "$arg" =~ ^[0-9]+$ ]]; then
 			    n="$arg"
@@ -995,7 +1457,7 @@ handle_history_command() {
 			;;
 		esac
 	    done
-	    local total=$(jq 'length' "$history_file" | read_file)
+	    local total=$(jq '.entries | length' "$history_file" | read_file)
 	    # If total is zero, nothing to top; just print info and return
 	    if (( total == 0 )); then
 		notice "Nothing to top from history '$history_name' (history is empty)."
@@ -1009,18 +1471,20 @@ handle_history_command() {
 	    if (( n == 0 )); then
 		return
 	    fi
-	    # Get first n entries using get_history_entries range "0-$((n-1))"
-	    local range="0-$((n-1))"
-	    local entries=$(get_history_entries "$range")
+            # top is positional: print the first n entries in current history order.
 	    if (( raw_output )); then
-		printf '%s\n' "$entries"
+		jq --argjson n "$n" '.entries[0:$n]' "$history_file"
 	    else
-		printf '%s\n' "$entries" | print_history_entries
+		jq --argjson n "$n" '.entries[0:$n]' "$history_file" | jq -r -f "$MAIA_CORE_LIB_DIR/history-print-summary.jq"
 	    fi
 	    # Remove first n entries
 	    local tmp=$(mktemp)
-	    exclusive_json_modify "$history_file" ".[ $n :]"
-	    info "Popped the first $n entr$([ "$n" -eq 1 ] && echo "y" || echo "ies") from history '$history_name'."
+	    exclusive_json_modify "$history_file" ".entries |= .[ $n :]"
+            local entry_word="entries"
+            if (( n == 1 )); then
+                entry_word="entry"
+            fi
+            info "Popped the first $n $entry_word from history '$history_name'."
 	    ;;
 
 	replace)
@@ -1030,14 +1494,17 @@ handle_history_command() {
 	    local replacement
 	    replacement="$(cat)"
 	    exclusive_json_modify "$history_file" --arg replacement "$replacement" --argjson index "$replace_index" '
-	      .[$index] as $entry
-	      | if ($entry | has("backup") | not) then
-	          .[$index].backup = ({ }
-	            + (if $entry | has("content") then {content: $entry.content} else {} end)
-	            + (if $entry | has("tool_calls") then {tool_calls: $entry.tool_calls} else {} end)
-	            + (if $entry | has("data") then {data: $entry.data} else {} end))
+	      .entries |= map(
+	        if .index == $index then
+	          (if has("backup") then . else
+	            .backup = ({ }
+	              + (if has("content") then {content: .content} else {} end)
+	              + (if has("tool_calls") then {tool_calls: .tool_calls} else {} end)
+	              + (if has("data") then {data: .data} else {} end))
+	           end)
+	          | .content = $replacement
 	        else . end
-	      | .[$index].content = $replacement
+	      )
 	    '
 	    info "History entry $replace_index replaced."
 	    ;;
@@ -1045,9 +1512,11 @@ handle_history_command() {
 	sticky|unsticky|retain|unretain)
 	    local flag_action="$cmd"
 	    shift
-	    [[ $# -le 1 ]] || die "Usage: maia history $flag_action [<range>]"
-	    if ! history_update_flag_range "$history_file" "$flag_action" "${1:-}"; then return 1; fi
-	    info "History entries updated for '$flag_action' in range '${1:-all}'."
+	    history_parse_selection_args "$@"
+	    if ! history_update_flag_range "$history_file" "$flag_action" "${history_selectors[@]}"; then
+                return 1
+            fi
+	    info "History entries updated for '$flag_action'."
 	    ;;
 
 	run)
@@ -1058,7 +1527,8 @@ handle_history_command() {
 
 	restore)
 	    shift
-            if ! history_restore_range "$history_file" "${1:-}"; then
+            history_parse_selection_args "$@"
+            if ! history_restore_range "$history_file" "${history_selectors[@]}"; then
                 return 1
             fi
 	    info "Entries restored in history '$history_name'."
@@ -1066,8 +1536,8 @@ handle_history_command() {
 
 	hide)
 	    shift
-            [[ $# -le 1 ]] || die "Usage: maia history hide [<range>]"
-            if ! history_update_tool_relationships "$history_file" hide "${1:-}"; then
+            history_parse_selection_args "$@"
+            if ! history_update_tool_relationships "$history_file" hide "${history_selectors[@]}"; then
                 return 1
             fi
             info "Entries hidden in history '$history_name'."
@@ -1075,8 +1545,8 @@ handle_history_command() {
 
 	unhide)
 	    shift
-            [[ $# -le 1 ]] || die "Usage: maia history unhide [<range>]"
-            if ! history_update_tool_relationships "$history_file" unhide "${1:-}"; then
+            history_parse_selection_args "$@"
+            if ! history_update_tool_relationships "$history_file" unhide "${history_selectors[@]}"; then
                 return 1
             fi
             info "Entries unhidden in history '$history_name'."
@@ -1084,7 +1554,8 @@ handle_history_command() {
 
 	delete)
 	    shift
-	    if ! history_update_tool_relationships "$history_file" delete "${1:-}"; then
+            history_parse_selection_args "$@"
+	    if ! history_update_tool_relationships "$history_file" delete "${history_selectors[@]}"; then
                 return 1
             fi
 	    info "Entries deleted from history '$history_name'."
@@ -1092,21 +1563,54 @@ handle_history_command() {
 
 	summarize|compact)
 	    shift
+	    history_parse_selection_args "$@"
+	    local -a selectors=("${history_selectors[@]}") compact_selectors=()
+	    local selection_expression selected_positions selected_count compact_indexes index
+	    selection_expression="$(history_selection_expression "$history_file" "${selectors[@]}")"
+	    selected_positions="$(jq "$selection_expression" "$history_file")" || return 1
+	    selected_count="$(jq 'length' <<<"$selected_positions")"
+	    if (( selected_count == 0 )); then
+		info "No history entries selected for summarization."
+		return 0
+	    fi
+
+	    local context_file
+	    context_file="$(mktemp)"
+	    if ! jq --argjson positions "$selected_positions" '
+		.entries as $entries
+		| {entries: [$positions[] as $position | $entries[$position]]}
+	    ' "$history_file" > "$context_file"; then
+		rm -f "$context_file"
+		return 1
+	    fi
+	    compact_indexes="$(jq '[.entries[] | select(.retain != true) | .index]' "$context_file")" || {
+		rm -f "$context_file"
+		return 1
+	    }
+	    while IFS= read -r index; do
+		if [[ -n "$index" ]]; then
+		    compact_selectors+=("global:$index")
+		fi
+	    done < <(jq -r '.[]' <<<"$compact_indexes")
+
 	    . "$MAIA_CORE_LIB_DIR/send.sh"
-	    local request=$(prompt_for_scope "session" "summarize")
-	    local summary
-	    summary=$(handle_send_command --no-files --no-tools --no-skills --no-retained "$request")
-	    local status=$?
-	    if [[ -n "$summary" && $status -eq 0 ]] ; then
-		exclusive_json_modify "$history_file" '
-		    if length > 2 then
-		      .[0:-2] |= map(if .retain == true then . else .hidden = true | .summarized = true end)
-		    else
-		      .
-		    end
-		'
+	    local request summary status
+	    request="$(prompt_for_scope "session" "summarize")"
+	    summary="$(handle_send_command --history-context-file "$context_file" --no-files --no-tools --no-skills "$request")"
+	    status=$?
+	    rm -f "$context_file"
+	    if [[ $status -eq 0 ]]; then
+		printf '%s\n' "$summary"
+		if (( ${#compact_selectors[@]} > 0 )); then
+		    history_reset_filters
+		    if ! history_update_tool_relationships "$history_file" hide "${compact_selectors[@]}"; then
+			warn "Summary was sent, but selected history entries could not be hidden."
+			return 1
+		    fi
+		fi
 	    else
 		warn "Unable to make a summary. History not compacted."
+		return "$status"
 	    fi
 	    ;;
 
@@ -1116,7 +1620,7 @@ handle_history_command() {
 	    ;;
 
 	verify)
-	    jq -f "$MAIA_CORE_LIB_DIR/history-verify.jq" "$history_file"
+	    jq '.entries' "$history_file" | jq -f "$MAIA_CORE_LIB_DIR/history-verify.jq"
 	    ;;
 
 	repair)
@@ -1125,40 +1629,61 @@ handle_history_command() {
 
 	search)
 	    shift
-	    # if no argument or an explicit empty-string is given, treat it like no-arg
-	    local user_only=0 assistant_only=0 raw_output=0
-	    # parse all args
-	    local keyword=""
+	    local raw_output=0 arg keyword="" keyword_mode=0
+	    local -a selectors=() keywords=()
+	    history_reset_filters
 	    for arg in "$@"; do
+		if (( keyword_mode )); then
+		    keywords+=("$arg")
+		    continue
+		fi
+		if [[ "$arg" == "--" ]]; then
+		    keyword_mode=1
+		    continue
+		fi
 		case "$arg" in
-		    -u|--user)       user_only=1         ;;
-		    -a|--assistant)  assistant_only=1    ;;
-		    --raw|--json)    raw_output=1 ;;
+		    --raw|--json)
+                        raw_output=1
+                        ;;
+		    -u|--user|-a|--assistant|-t|--tool|--tools|-r|--reasoning|--not-user|--not-assistant|--not-tool|--not-tools|--not-reasoning|--sticky|--not-sticky|--hidden|--not-hidden|--visible|--retained|--not-retained)
+			history_add_filter "$arg"
+			;;
 		    *)
-			[[ -z "$keyword" ]] && keyword="$arg"
+			if history_is_selector "$arg"; then
+                    selectors+=("$arg")
+                else
+                    keywords+=("$arg")
+                fi
 			;;
 		esac
 	    done
-            # Filter entries that contain keyword (case-insensitive) in any string field (tostring)
-            # We want to keep all entries to preserve indexes, so we mark matches and then filter in bash
-            local all_entries=$(get_history_entries "-" $user_only $assistant_only)
-            # Filter entries containing keyword (case-insensitive)
-            local entries=$(jq --arg kw "$keyword" '[.[] | select(tostring | test($kw; "i"))]' <<< "$all_entries")
+            if (( ${#keywords[@]} == 0 )); then
+                die "Usage: maia history search [filters] [selectors] <keyword>"
+            fi
+	    keyword="${keywords[*]}"
 	    if (( raw_output )); then
-		# Raw JSON output: print full JSON array
-		printf '%s\n' "$entries"
+		get_history_entries "${selectors[@]}" | jq --arg kw "$keyword" '[.[] | select(tostring | test($kw; "i"))]' || return $?
 	    else
-		# Human-readable output: print formatted entries
-		printf '%s\n' "$entries" | print_history_entries
+		get_history_entries "${selectors[@]}" |
+		    jq --arg kw "$keyword" '[.[] | select(tostring | test($kw; "i"))]' |
+		    jq -r -f "$MAIA_CORE_LIB_DIR/history-print-summary.jq"
 	    fi
 	    ;;
 
 	clear)
 	    shift
-	    acquire_lock "${history_file}.lock"
-	    echo "[]" > "$history_file"  # Clear the entire history file
-	    release_lock "${history_file}.lock"
+	    exclusive_json_modify "$history_file" '.entries = []'  # Preserve permanent index counters
 	    info "History '$history_name' cleared."
+	    ;;
+
+	wipe)
+	    shift
+	    [[ $# -eq 0 ]] || die "Usage: maia history wipe"
+	    exclusive_json_modify "$history_file" '
+	      .entries = []
+	      | .next_index = {global: 0, user: 0, assistant: 0, tool: 0, reasoning: 0}
+	    '
+	    info "History '$history_name' wiped and permanent indexes reset."
 	    ;;
 
 	*)
@@ -1167,131 +1692,85 @@ handle_history_command() {
     esac
 }
 
-get_history_entries() {
-    local range="${1:-"-"}"
-    local user_only="${2:-0}"
-    local assistant_only="${3:-0}"
-    local sticky_only="${4:-0}"
+history_show_entries() {
+    local history_file="$1"
+    shift
+    local selector part coverage_selector coverage_expression
+    local summary_found=0 selection_expression filter_expression
+    local coverage_union=""
+    local -a display_selectors=() parts=() coverage_parts=()
 
-    local role=""
-    if (( user_only && ! assistant_only )); then
-	role="user"
-    elif (( assistant_only && ! user_only )); then
-	role="assistant"
-    fi
-    local slice=$(range_defaults "$range" "$role")
-    local role_filter
-    if [[ -n "$role" ]] ; then
-        role_filter="map(select(.role == \"${role}\"))"
-    else
-        role_filter="."
-    fi
-
-    local sticky_filter="."
-    if (( sticky_only )); then
-        sticky_filter='map(select(.sticky == true))'
-    fi
-    local jq_filter="${jq_add_indexes} | ${sticky_filter} | ${role_filter} | .[${slice}]"
-
-    local history_file="$(resolve_history_meta)"
-
-    jq "${jq_filter}" "$history_file"
-}
-
-# Function to print multiple history entries in formatted style
-print_history_entries() {
-    local idx role user_idx assistant_idx ts id toolid content_b64 func_call_b64 func_call_json func_name func_args
-    jq -r '.[] | [
-        (.index | tostring),
-        .role,
-        (.hidden // false),
-        (.sticky // false),
-        (.retain // false),
-        (.user_index // 0),
-        (.assistant_index // 0),
-        (.tool_index // 0),
-        (.reasoning_index // 0),
-        .timestamp,
-        (.id // 0),
-	(.tool_call_id // "-"),
-        (.content | @base64),
-        ((.tool_calls // "") | @base64)
-    ] | @tsv' | while IFS=$'\t' read -r idx role hidden sticky retain user_idx assistant_idx tool_idx reasoning_idx ts id toolid content_b64 tools_call_b64; do
-	# Git Bash workaround
-	tools_call_b64="$(strip_cr "$tools_call_b64")"
-	local content=""
-	if [[ -n "$content_b64" ]] ; then
-            content=$(echo "$content_b64" | base64 --decode)
-	fi
-        # Replace null content with empty string
-        if [[ "$content" == "null" ]] || [[ -z "$content" ]]; then
-            content=""
-        fi
-        if [[ "$toolid" == "-" ]] || [[ -z "$toolid" ]]; then
-            toolid=""
-        fi
-
-	local tools_call_json=""
-	if [[ -n "$tools_call_b64" ]] ; then
-	    tools_call_json=$(echo "$tools_call_b64" | base64 --decode)
-	fi
-        if [[ "$tools_call_json" == "null" ]] || [[ -z "$tools_call_json" ]]; then
-            tools_call_json=""
-        fi
-
-        if [[ "$role" == "user" ]]; then
-            role_idx="$user_idx"
-        elif [[ "$role" == "assistant" ]]; then
-            role_idx="$assistant_idx"
-        elif [[ "$role" == "tool" ]]; then
-            role_idx="$tool_idx"
-        elif [[ "$role" == "reasoning" ]]; then
-            role_idx="$reasoning_idx"
+    for selector in "$@"; do
+        IFS=: read -r -a parts <<< "$selector"
+        local has_summary=0
+        coverage_parts=()
+        for part in "${parts[@]}"; do
+            if [[ "$part" == "summary" ]]; then
+                has_summary=1
+            else
+                coverage_parts+=("$part")
+            fi
+        done
+        if (( has_summary )); then
+            summary_found=1
+            coverage_selector=""
+            for part in "${coverage_parts[@]}"; do
+                if [[ -n "$coverage_selector" ]]; then
+                    coverage_selector+=":"
+                fi
+                coverage_selector+="$part"
+            done
+            if [[ -z "$coverage_selector" ]]; then
+                coverage_selector=".."
+            fi
+            coverage_expression="$(range_defaults "$coverage_selector")" || return 1
+            if [[ -n "$coverage_union" ]]; then
+                coverage_union+=", "
+            fi
+            coverage_union+="(\$entries | ${coverage_expression})[]"
         else
-            role_idx=""
+            display_selectors+=("$selector")
         fi
-
-	local flags=""
-	[[ "$sticky" == true ]] && flags+=" [sticky]"
-	[[ "$retain" == true ]] && flags+=" [retain]"
-	pr='[%d] %s#%s %s-%s%s\n'
-	if [[ -n "$toolid" ]] ; then
-	    pr='[%d] %s#%s %s-%s %s%s\n'
-	fi
-	if [[ "$hidden" == true ]] ; then
-            if [[ -n "$toolid" ]]; then
-                printf '(hidden: [%d] %s#%s %s-%s %s%s)\n' "$idx" "$role" "$role_idx" "$ts" "$id" "$toolid" "$flags"
-            else
-                printf '(hidden: [%d] %s#%s %s-%s%s)\n' "$idx" "$role" "$role_idx" "$ts" "$id" "$flags"
-            fi
-	else
-            if [[ -n "$toolid" ]]; then
-                printf '[%d] %s#%s %s-%s %s%s\n' "$idx" "$role" "$role_idx" "$ts" "$id" "$toolid" "$flags"
-            else
-                printf '[%d] %s#%s %s-%s%s\n' "$idx" "$role" "$role_idx" "$ts" "$id" "$flags"
-            fi
-	    if [[ -z "$toolid" ]] ; then
-		echo '----------------------------------------'
-	    else
-		echo '-------------------------------------------------'
-	    fi
-            printf '%s\n\n' "$content"
-
-            # If assistant message has function_call, print it visibly
-	    if [[ "$role" == "assistant" && -n "$tools_call_json" && "$tools_call_json" != "null" ]]; then
-		mapfile_from_command tool_calls jq -c '.[]' <<<"$tools_call_json"
-		for tool_call in "${tool_calls[@]}"; do
-		    id=$(jq -r '.id // empty' <<<"$tool_call" | read_file)
-		    func_name=$(jq -r '.function.name // empty' <<<"$tool_call" | read_file)
-		    func_args=$(jq -r '.function.arguments // empty' <<<"$tool_call" | read_file)
-
-		    if [[ -n "$func_name" ]]; then
-			echo "[tool call] $id $func_name($func_args)"
-			echo
-		    fi
-		done
-	    fi
-	fi
-
     done
+
+    if (( summary_found == 0 )); then
+        if (( ${#display_selectors[@]} == 0 )); then
+            display_selectors=(turn)
+        fi
+        get_history_entries "${display_selectors[@]}"
+        return $?
+    fi
+
+    if (( ${#display_selectors[@]} == 0 )); then
+        selection_expression='[]'
+    else
+        selection_expression="$(history_selection_expression "$history_file" "${display_selectors[@]}")" || return 1
+    fi
+    filter_expression="$(history_filter_expression)"
+    local filter_eligible_expression
+    if [[ "$filter_expression" == "true" ]]; then
+        filter_eligible_expression='$covered'
+    else
+        filter_eligible_expression="[\$covered[] as \$position | \$entries[\$position] as \$entry | select(${filter_expression}) | \$position]"
+    fi
+
+    jq -L "$MAIA_CORE_LIB_DIR" "
+        include \"history-show-summary\";
+        . as \$envelope
+        | .entries as \$entries
+        | (${selection_expression}) as \$selected
+        | ([${coverage_union}] | unique | sort) as \$covered
+        | (${filter_eligible_expression}) as \$filter_eligible
+        | history_show_summary(\$entries; \$selected; \$covered; \$filter_eligible)
+    " "$history_file"
 }
+
+get_history_entries() {
+    local history_file="$(resolve_history_meta)"
+    local selection
+    if ! selection="$(history_selection_expression "$history_file" "$@")"; then
+        return 1
+    fi
+    jq ".entries as \$entries | (${selection}) as \$positions | [\$positions[] as \$position | \$entries[\$position]]" "$history_file"
+}
+

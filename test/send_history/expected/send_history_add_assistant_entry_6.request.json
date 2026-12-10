@@ -1,0 +1,17 @@
+{
+  "model": "gpt-6-luna",
+  "store": false,
+  "max_completion_tokens": 32000,
+  "n": 1,
+  "stream": false,
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful, knowledgeable assistant operating through MAIA, an AI assistant application that may provide additional context and tools. The user will primarily read the assistant response, but can sometimes see tool calls and its output."
+    },
+    {
+      "role": "user",
+      "content": "After clear user"
+    }
+  ]
+}

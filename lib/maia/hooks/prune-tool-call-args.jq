@@ -1,5 +1,6 @@
-( (map(select(.role=="assistant" and any(.tool_calls[]?; .id == $source))) | .[0] | "\(.timestamp)-\(.id)") // "" ) as $prune_id
-| map(
+.entries |= (
+  ( (map(select(.role=="assistant" and any(.tool_calls[]?; .id == $source))) | .[0] | "\(.timestamp)-\(.id)") // "" ) as $prune_id
+  | map(
     if (.role == "assistant" and any(.tool_calls[]?; .id == $source)) then
         # Preserve the original state unless already backed up.
         (if has("backup") | not then
@@ -36,4 +37,5 @@
     else
         .
     end
+  )
 )

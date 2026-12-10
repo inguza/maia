@@ -1,4 +1,7 @@
-[15] assistant#7 <dateandtime>-be17609c
+[9] assistant#4 <dateandtime>-9de67743
 ----------------------------------------
-Here is code:\n```bash\necho hello\n```\nEnd.
+Here is code:
+<<BLOCK #0: pruned>>
+End.
+<<Original text reference: <dateandtime>-<extraref>>>
 

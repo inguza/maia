@@ -1,0 +1,122 @@
+{
+  "model": "gpt-6-luna",
+  "store": false,
+  "max_completion_tokens": 32000,
+  "n": 1,
+  "stream": false,
+  "messages": [
+    {
+      "role": "system",
+      "content": "You are a helpful, knowledgeable assistant operating through MAIA, an AI assistant application that may provide additional context and tools. The user will primarily read the assistant response, but can sometimes see tool calls and its output."
+    },
+    {
+      "role": "user",
+      "content": "Some sample text"
+    },
+    {
+      "role": "assistant",
+      "content": "Assistant response 1"
+    },
+    {
+      "role": "user",
+      "content": "Some other sample text"
+    },
+    {
+      "role": "assistant",
+      "content": "Assistant response 2",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "Some sample text",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "First some description line.\nHere is some sample text with a fenced file:\n```\nfile.txt\nThis is the file content\n```",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "Some sample text",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "Assistant response 4",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "User message for reduce prune",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "Here is code:\n<<BLOCK #0: pruned>>\nEnd.\n<<Original text reference: <dateandtime>-<extraref>>>",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "User message for cut prune",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "<<Pruned>>\n\n<<Original text reference: <dateandtime>-<extraref>>>",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "User message for edit prune",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "This message contains new text.\n<<Original text reference: <dateandtime>-<extraref>>>",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "User message A",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "<<Pruned>>\n\n<<Original text reference: <dateandtime>-<extraref>>>",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "User message B",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "<<Pruned>>\n\n<<Original text reference: <dateandtime>-<extraref>>>",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "Summary setup user",
+      "hidden": true
+    },
+    {
+      "role": "assistant",
+      "content": "Summary setup assistant",
+      "hidden": true
+    },
+    {
+      "role": "user",
+      "content": "Summarize the whole conversation."
+    },
+    {
+      "role": "assistant",
+      "content": "Assistant response 1"
+    },
+    {
+      "role": "user",
+      "content": "Summarize the whole conversation."
+    }
+  ]
+}

@@ -95,18 +95,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     history_error(405, 'Method not allowed.');
 }
 
-$stickyOnly = (string) ($_GET['stickyOnly'] ?? '') === '1';
 $range = trim((string) (file_get_contents('php://input') ?: ''));
-if (!$stickyOnly && $range === '') {
-    history_error(400, 'History range cannot be empty.');
+if ($range === '') {
+    history_error(400, 'History selectors cannot be empty.');
 }
 
-// The endpoint returns the CLI's JSON array verbatim. The browser requests
-// range and sticky arrays independently, then merges them without PHP holding
-// either complete history array in memory.
+// Selector arguments are whitespace-separated; each is passed as a distinct
+// argv item so the CLI can combine selectors such as turn, sticky, and summary.
 while (ob_get_level() > 0) {
     ob_end_clean();
 }
-history_stream_cli($stickyOnly
-    ? ['history', '--raw', '--sticky']
-    : ['history', '--raw', $range]);
+$selectors = preg_split('/\\s+/', $range, -1, PREG_SPLIT_NO_EMPTY);
+history_stream_cli(array_merge(['history', '--raw'], $selectors));

@@ -15,14 +15,6 @@
     },
     {
       "role": "assistant",
-      "content": "First some description line.\nHere is some sample text with a fenced file:\n<<BLOCK #0: pruned>>\n<<Original text reference: <dateandtime>-<extraref>>>"
-    },
-    {
-      "role": "user",
-      "content": "Some sample text"
-    },
-    {
-      "role": "assistant",
       "content": "Assistant response 1"
     },
     {
@@ -39,7 +31,7 @@
     },
     {
       "role": "assistant",
-      "content": "First some description line.\nHere is some sample text with a fenced file:\n<<BLOCK #3: pruned>>\n<<Original text reference: <dateandtime>-<extraref>>>"
+      "content": "First some description line.\nHere is some sample text with a fenced file:\n```\nfile.txt\nThis is the file content\n```"
     },
     {
       "role": "user",
@@ -47,23 +39,7 @@
     },
     {
       "role": "assistant",
-      "content": "Assistant response 1"
-    },
-    {
-      "role": "user",
-      "content": "Some other sample text"
-    },
-    {
-      "role": "assistant",
-      "content": "Assistant response 2"
-    },
-    {
-      "role": "user",
-      "content": "Some sample text"
-    },
-    {
-      "role": "assistant",
-      "content": "First some description line.\nHere is some sample text with a fenced file:\n<<BLOCK #0: pruned>>\n<<Original text reference: <dateandtime>-<extraref>>>"
+      "content": "Assistant response 4"
     },
     {
       "role": "user",
@@ -71,7 +47,7 @@
     },
     {
       "role": "assistant",
-      "content": "Here is code:\\n```bash\\necho hello\\n```\\nEnd."
+      "content": "Here is code:\n<<BLOCK #0: pruned>>\nEnd.\n<<Original text reference: <dateandtime>-<extraref>>>"
     },
     {
       "role": "user",

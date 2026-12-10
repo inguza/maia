@@ -1,6 +1,7 @@
-. as $messages
-| $messages
-| to_entries
+.entries as $messages
+| .entries |= (
+    $messages
+    | to_entries
 | map(
     . as $entry
     | if .value.hidden != true
@@ -53,4 +54,5 @@
       else
         .value
       end
+    )
   )

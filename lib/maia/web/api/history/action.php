@@ -33,7 +33,6 @@ if (!is_array($input)) {
 $action = (string) ($input['action'] ?? '');
 $index = $input['index'] ?? null;
 $role = (string) ($input['role'] ?? '');
-$roleIndex = $input['roleIndex'] ?? null;
 $arguments = ['history'];
 $body = '';
 
@@ -55,18 +54,18 @@ if (in_array($action, ['hide', 'unhide', 'delete'], true)) {
     $arguments = ['history', 'restore', (string) $index];
 } elseif (in_array($action, ['prune', 'cut'], true)) {
     if (!in_array($role, ['user', 'assistant', 'tool', 'reasoning'], true) ||
-        (!is_int($roleIndex) && !(is_string($roleIndex) && ctype_digit($roleIndex)))) {
-        history_action_error(400, 'A valid history role and role index are required.');
+        (!is_int($index) && !(is_string($index) && ctype_digit($index)))) {
+        history_action_error(400, 'A valid history role and global history index are required.');
     }
     $arguments[] = 'prune';
     $arguments[] = '--' . $role;
     $arguments[] = $action === 'cut' ? '--cut' : '--reduce';
-    $arguments[] = (string) $roleIndex;
+    $arguments[] = (string) $index;
 } elseif ($action === 'delete-below') {
     if (!is_int($index) && !(is_string($index) && ctype_digit($index))) {
         history_action_error(400, 'A history index is required.');
     }
-    $arguments = ['history', 'delete', (string) $index . '-'];
+    $arguments = ['history', 'delete', (string) $index . '..'];
 } elseif ($action === 'clear') {
     $arguments[] = 'clear';
 } elseif ($action === 'hide-turn') {
@@ -76,7 +75,7 @@ if (in_array($action, ['hide', 'unhide', 'delete'], true)) {
 } elseif ($action === 'compact') {
     $arguments = ['history', 'compact'];
 } elseif ($action === 'prune-tools') {
-    $arguments = ['history', 'prune', '--tool', '--cut', '0-'];
+    $arguments = ['history', 'prune', '--tool', '--cut', '0..'];
 } elseif ($action === 'replace') {
     if (!is_int($index) && !(is_string($index) && ctype_digit($index))) {
         history_action_error(400, 'A history index is required.');

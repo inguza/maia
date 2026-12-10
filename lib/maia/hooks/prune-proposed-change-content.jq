@@ -1,3 +1,4 @@
+.entries |= (
             map(
                 if (
                     (.role == "tool" and .tool_call_id == $source)
@@ -59,3 +60,4 @@
                     .
                 end
             )
+        )

@@ -1306,16 +1306,85 @@ ensure_session_exists() {
     # For non-default sessions, we now do nothing (no error)
 }
 
+# Check history array and migrate if needed.
+history_compatibility() {
+    local history_file="$1" type version temp
+
+    local version="$(jq -r '.version // empty' "$history_file" 2>/dev/null)"
+    if [[ "$version" == 1 ]]; then
+	# Ok case
+        :
+    elif [[ "$version" =~ ^[0-9]+$ ]] && (( version > 1 )); then
+        die "History '$history_file' has unsupported version '$version'. Upgrade the software."
+    elif [[ -z "$version" ]]; then
+        if ! type="$(jq -r 'type' "$history_file" 2>/dev/null)"; then
+            die "History '$history_file' is malformed; leaving it untouched."
+        fi
+
+        if [[ "$type" == array ]]; then
+            acquire_lock "${history_file}.lock" ""
+
+            # Another process may have completed migration while we waited.
+            version="$(jq -r '.version // empty' "$history_file" 2>/dev/null)"
+            if [[ "$version" == 1 ]]; then
+		# Ok case
+		:
+            elif [[ "$version" =~ ^[0-9]+$ ]] && (( version > 1 )); then
+                release_lock "${history_file}.lock"
+                die "History '$history_file' has unsupported version '$version'. Upgrade the software."
+            else
+		if ! type="$(jq -r 'type' "$history_file" 2>/dev/null)"; then
+                    release_lock "${history_file}.lock"
+                    die "History '$history_file' is malformed; leaving it untouched."
+		fi
+		if [[ "$type" != array ]]; then
+                    release_lock "${history_file}.lock"
+                    die "History '$history_file' changed format while waiting for the migration lock; leaving it untouched."
+		fi
+		# Convert
+		temp="$(mktemp "${history_file}.tmp.XXXXXX")"
+		if ! jq -f "$MAIA_CORE_LIB_DIR/history-migrate-v1.jq" "$history_file" > "$temp"; then
+                    rm -f -- "$temp"
+                    release_lock "${history_file}.lock"
+                    die "Unable to migrate history '$history_file'; leaving it untouched."
+		fi
+		if ! mv -f -- "$temp" "$history_file"; then
+                    rm -f -- "$temp"
+                    release_lock "${history_file}.lock"
+                    die "Unable to save migrated history '$history_file'; leaving it untouched."
+		fi
+		info "Migrated history to version 1: $history_file"
+	    fi
+	    release_lock "${history_file}.lock"
+        else
+            die "History '$history_file' has an unrecognized format; leaving it untouched."
+        fi
+    else
+        die "History '$history_file' has an unrecognized format; leaving it untouched."
+    fi
+
+    # Remove this deep validation once the version-1 migration has been tested.
+    if ! jq -e -f "$MAIA_CORE_LIB_DIR/history-validate-v1.jq" "$history_file" >/dev/null 2>&1; then
+        die "History '$history_file' has an invalid version-1 structure or counters; leaving it untouched."
+    fi
+}
+
+# Ensure an active history file exists in the current format. The _EMPTY_
+# pseudo-session intentionally has no history file and is unrelated to format
+# compatibility.
 ensure_history_exists() {
     local history_file="$1"
-    if [[ "$history_file" == *_EMPTY_* ]] ; then
-	return
+    if [[ "$history_file" == *_EMPTY_* ]]; then
+        return 0
     fi
-    history_compatibility "$history_file"
-    if [[ ! -s "$history_file" ]] \
-	   || ! jq -e 'type=="array"' "$history_file" >/dev/null 2>&1; then
+
+    if [[ ! -s "$history_file" ]]; then
 	info "Create empty history in $history_file"
-	echo '[]' > "$history_file"
+        if ! printf '%s\n' '{"version":1,"next_index":{"global":0,"user":0,"assistant":0,"tool":0,"reasoning":0},"entries":[]}' > "$history_file"; then
+            die "Unable to initialize history '$history_file'."
+        fi
+    else
+	history_compatibility "$history_file"
     fi
 }
 
@@ -1592,108 +1661,6 @@ fileset_content_extract() {
 #
 # Common handling
 #
-
-range_defaults() {
-    local raw="$1"
-    local role="$2"
-    # Some aliasing
-    if [[ "$raw" =~ ^([0-9]+)$ ]]; then
-        raw="$raw-$raw" 
-    fi
-    # semantic “last-last” → same as “last”
-    if [[ "$raw" == "last-last" ]]; then
-        echo "-1:" 
-        return
-    fi
-    # empty or unset → full history
-    if [[ -z "$raw" || "$raw" == "all" ]]; then
-        echo "0:" 
-        return
-    fi
-    # single “-” or “:” → full history
-    if [[ "$raw" == "-" || "$raw" == ":" ]]; then
-        echo "0:" 
-        return
-    fi
-    # trailing dash “n-” → open‐ended slice “n:”
-    if [[ "$raw" =~ ^([0-9]+)-$ ]]; then
-        echo "${BASH_REMATCH[1]}:" 
-        return
-    fi
-    # inclusive “n-m” → exclusive upper bound “n:(m+1)”
-    if [[ "$raw" =~ ^([0-9]+)-([0-9]+)$ ]]; then
-        local s=${BASH_REMATCH[1]} e=${BASH_REMATCH[2]}
-        echo "${s}:$(( e + 1 ))" 
-        return
-    fi
-    # keyword turn
-    if [[ "$raw" =~ ^turn([0-9]+)-turn([0-9]+)$ ]]; then
-        [[ -z "$role" ]] || die "Role specifier is not allowed with a turn range."
-        local start_user=${BASH_REMATCH[1]}
-        local end_user=${BASH_REMATCH[2]}
-        echo '([to_entries[] | select(.value.role == "user" and .value.user_index == '"$start_user"') | .key] | .[0] // length):([to_entries[] | select(.value.role == "user" and .value.user_index == '"$((end_user + 1))"') | .key] | .[0] // length)'
-        return
-    fi
-    # Single user turn: turnN.
-    if [[ "$raw" =~ ^turn([0-9]+)$ ]]; then
-        [[ -z "$role" ]] || die "Role specifier is not allowed with a turn range."
-        local turn_user=${BASH_REMATCH[1]}
-        echo '([to_entries[] | select(.value.role == "user" and .value.user_index == '"$turn_user"') | .key] | .[0] // length):([to_entries[] | select(.value.role == "user" and .value.user_index == '"$((turn_user + 1))"') | .key] | .[0] // length)'
-        return
-    fi
-
-    # Open-ended user-index range: turnN-.
-    if [[ "$raw" =~ ^turn([0-9]+)-$ ]]; then
-        [[ -z "$role" ]] || die "Role specifier is not allowed with a turn range."
-        local start_user=${BASH_REMATCH[1]}
-        echo '([to_entries[] | select(.value.role == "user" and .value.user_index == '"$start_user"') | .key] | .[0] // length):'
-        return
-    fi
-
-    # Relative range from the end: turn-N means the last turn plus N earlier turns.
-    if [[ "$raw" =~ ^turn-([0-9]+)$ ]]; then
-        [[ -z "$role" ]] || die "Role specifier is not allowed with a turn range."
-        local preceding=${BASH_REMATCH[1]}
-        echo '(. as $history | ([ $history[] | select(.role == "user") | .user_index ] | max // -1) as $max_user | ([ $history | to_entries[] | select(.value.role == "user" and .value.user_index == ($max_user - '"$preceding"')) | .key] | .[0] // length)):'
-        return
-    fi
-
-    if [[ "$raw" == "turn" ]]; then
-	if [[ -n "$role" ]] ; then
-	    die "Role specifier is not allowed with 'turn'."
-	fi
-	echo '([to_entries[] | select(.value.role == "user") | .key] | last // 0):'
-	return
-    fi
-    # keyword turn
-    if [[ "$raw" == "prompt" ]]; then
-	if [[ -n "$role" ]] ; then
-	    die "Role specifier is not allowed with 'turn'."
-	fi
-	echo '([to_entries[] | select(.value.role == "user") | .key] | last // 0):(([to_entries[] | select(.value.role == "user") | .key] | last // 0) +1)'
-	return
-    fi
-    # keyword “last” → just the last element
-    if [[ "$raw" == "last" ]]; then
-        echo "-1:" 
-        return
-    fi
-    # “last-n” → the last (n+1) elements: .[-(n+1):]
-    if [[ "$raw" =~ ^last-([0-9]+)$ ]]; then
-        local n=${BASH_REMATCH[1]}
-        echo "-$(( n + 1 )):" 
-        return
-    fi
-    # lone negative “-n” → first (n+1) entries: “0:(n+1)”
-    if [[ "$raw" =~ ^-([0-9]+)$ ]]; then
-        local n=${BASH_REMATCH[1]}
-        echo "0:$(( n + 1 ))" 
-        return
-    fi
-    # 9) anything else—assume it’s valid jq syntax (e.g. “n:m”)
-    echo "$raw"
-}
-
 
 # Ensure a command exists
 require_command() {
@@ -2394,14 +2361,6 @@ skill_execute_no_glob_expansion() {
 }
 
 ### General safe json modification
-
-history_compatibility() {
-    local file="$1"
-    local compat="$(jq -e 'type == "object" and has("version")' "$file" 2>/dev/null)"
-    if [[ "$compat" == true ]] ; then
-	die "Refusing to modify history with new format. Upgrade to a compatible version."
-    fi
-}
 
 json_modify() {
     local file="$1"

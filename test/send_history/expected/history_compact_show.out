@@ -1,0 +1,30 @@
+(hidden: [0] user#0 <dateandtime>-b630face)
+(hidden: [1] assistant#0 <dateandtime>-b45961cc)
+(hidden: [2] user#1 <dateandtime>-eecab352)
+(hidden: [3] assistant#1 <dateandtime>-d138ca5e)
+(hidden: [4] user#2 <dateandtime>-b630face)
+(hidden: [5] assistant#2 <dateandtime>-8d4380c3)
+(hidden: [6] user#3 <dateandtime>-b630face)
+(hidden: [7] assistant#3 <dateandtime>-37ed551f)
+(hidden: [8] user#4 <dateandtime>-8aad8f22)
+(hidden: [9] assistant#4 <dateandtime>-9de67743)
+(hidden: [10] user#5 <dateandtime>-1d28bdbf)
+(hidden: [11] assistant#5 <dateandtime>-26df3f81)
+(hidden: [12] user#6 <dateandtime>-6391956e)
+(hidden: [13] assistant#6 <dateandtime>-b730abb6)
+(hidden: [14] user#7 <dateandtime>-110c0d90)
+(hidden: [15] assistant#7 <dateandtime>-f598df02)
+(hidden: [16] user#8 <dateandtime>-34a55249)
+(hidden: [17] assistant#8 <dateandtime>-236a2e03)
+(hidden: [18] user#9 <dateandtime>-2073940a)
+(hidden: [19] assistant#9 <dateandtime>-575de22c)
+(hidden: [20] user#10 <dateandtime>-e38488d5)
+(hidden: [21] assistant#10 <dateandtime>-b45961cc)
+[22] user#11 <dateandtime>-e38488d5
+----------------------------------------
+Summarize the whole conversation.
+
+[23] assistant#11 <dateandtime>-d138ca5e
+----------------------------------------
+Assistant response 2
+

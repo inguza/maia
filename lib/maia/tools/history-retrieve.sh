@@ -34,7 +34,7 @@ jq \
     | map(
         . as $prune_id
         | ($prune_id | split("-")) as $parts
-        | $history[]
+        | $history.entries[]
         | select(
             .timestamp == $parts[0]
             and .id == $parts[1]
