@@ -31,6 +31,9 @@ endline="${param[endline]:-}"
 if [[ "$endline" == "." ]] ; then
     endline=""
 fi
+if [[ "$endline" == "null" ]] ; then
+    endline=""
+fi
 
 filedefs=()
 if ! mapfile_from_json filepatterns "${param[$fileparam]}" ; then
