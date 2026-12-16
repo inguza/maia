@@ -106,6 +106,7 @@ handle_fileset_command() {
     # Load merged config
     local scope="session"
     load_settings "$scope"
+    . "$MAIA_CORE_LIB_DIR/file-approval.sh"
 
     # Base directory for this workspace
     local ws_path="$(resolve_workspace_path)"
@@ -196,7 +197,20 @@ handle_fileset_command() {
             if [[ -n "$1" ]]; then
                 local srcf="$(fileset_file "$1")"
                 [[ -f "$srcf" ]] || die "Source fileset '$1' not found."
-                cp "$srcf" "$dest"
+                : > "$dest"
+                local source_line source_spec
+                while IFS= read -r source_line || [[ -n "$source_line" ]]; do
+                    source_line="$(strip_cr "$source_line")"
+                    source_spec="$(line_entry_value "$source_line")"
+                    local source_pathspec="${source_spec%%|*}"
+                    source_pathspec="${source_pathspec%%:*}"
+                    local -a checked_paths=()
+                    if ! approval_file_expand_and_check_paths checked_paths "$ws_root" strict "$source_pathspec"; then
+                        warn "Fileset entry '$source_spec' was not copied because it matches a denied file."
+                        continue
+                    fi
+                    printf '%s\n' "$source_line" >> "$dest"
+                done < "$srcf"
             else
                 : > "$dest"
             fi

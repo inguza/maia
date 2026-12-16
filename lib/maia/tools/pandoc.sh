@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 

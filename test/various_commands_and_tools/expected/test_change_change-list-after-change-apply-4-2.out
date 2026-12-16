@@ -1,0 +1,7 @@
+  ID                             TYPE       STATUS     FILENAME
+  <dateandtime>-b7c31114       set        done       
+    <dateandtime>-b7c31114-1   patch      applied    dir-writable/1.txt
+  <dateandtime>-a1f4d08d       set        done       
+    <dateandtime>-a1f4d08d-1   patch      applied    dir-writable/1.txt
+  <dateandtime>-d56b40da       set        done       
+    <dateandtime>-d56b40da-1   patch      applied    dir-propose/1.txt

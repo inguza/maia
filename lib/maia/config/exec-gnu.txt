@@ -1,21 +1,21 @@
 date [-d * --date=* -u --utc --universal] §*:define util-date
-grep [{-E} -R -F -G -i -v -w -x -c -s -n -a -I -A /[0-9]+/ -B /[0-9]+/] [--] §1 %*:define util-grep
+grep [{E -E} {R -R} -F -G -i -v -w -x -c -s -n -a -I -A /[0-9]+/ -B /[0-9]+/] [--] §1 %*:f:define util-grep
 # Keep find limited to its default, read-only traversal: path operands come before
 # find expressions in the wrapper, which this matcher cannot safely mark as paths.
-find -P %*:define util-find
-ls [-B -l --time-style=long-iso -d -f -G -h -o -t -r -U -1] [--] %*:define util-ls
-sort [-n -s -v --show-nonprinting] [--] %*:define util-sort
-cat [--] %*:define util-cat
-head [-n /[0-9]+/] [--] %*:define util-head
-tail [-n /[0-9]+/] [--] %*:define util-tail
-wc [-c --bytes -m --chars -l --lines -w --words] [--] %*:define util-wc
-sed --sandbox [--posix -n -s -E -r --regexp-extended] -e §1 %*:define util-sed
-sed --sandbox [--posix -s -E -r --regexp-extended] -i -e §1 %+ :define util-sed-inline:write
+{R find} [{E -P}] %*:f [-daystart -d -depth -maxdepth /[0-9]+/ -mindepth /[0-9]+/ -xdev -amin /[0-9]+/ -anewer §1 -cmin /[0-9]+/ -cnewer §1 -ctime /[0-9]+/ -empty -executable -false -iname §1 -ipath §1 -mmin /[0-9]+/ -mtime /[0-9]+/ -name §1 -newer §1 -path §1 -perm §1 -readable -samefile §1 -size §1 -true -used /[0-9]+/ -writable -ls -print -print0 -printf §1 -prune -quit]:define util-find
+{R1 ls} [-B -l --time-style=long-iso -d -f -G -h -o -t -r -U -1] [--] {A .}:s %*:f:define util-ls
+sort [-n -s -v --show-nonprinting] [--] %*:f:define util-sort
+cat [--] %*:f:define util-cat
+head [-n /[0-9]+/] [--] %*:f:define util-head
+tail [-n /[0-9]+/] [--] %*:f:define util-tail
+wc [-c --bytes -m --chars -l --lines -w --words] [--] %*:f:define util-wc
+sed --sandbox [--posix -n -s -E -r --regexp-extended] -e §1 %*:f:define util-sed
+sed --sandbox [--posix -s -E -r --regexp-extended] -i -e §1 %+:s :define util-sed-inline:write
 # The one-path profile cannot write an output file. GNU uniq accepts INPUT
 # [OUTPUT], so multiple operands are a write-capable form and require a write
 # grant. The final path slot validates and expands every operand.
 uniq [-c -d -D -i -u]:define util-uniq
-uniq [-c -d -D -i -u] [--] §1:define util-uniq
-uniq [-c -d -D -i -u] [--] %*:define util-uniq:write
-diff [-c -d -i -u -D /[A-Za-z_][A-Za-z0-9_]*/ --] %+ :define util-diff
-patch [-b --backup-if-mismatch --no-backup-if-mismatch -c --dry-run -e -f -F /[0-9]+/ -l -n --posix -s -t -T -u -Z -p /[0-9]+/] [-- -i] %*:define util-patch:write
+uniq [-c -d -D -i -u] [--] §1:s:define util-uniq
+uniq [-c -d -D -i -u] [--] %*:s:define util-uniq:write
+diff [-c -d -i -u -D /[A-Za-z_][A-Za-z0-9_]*/ --] %+:s :define util-diff
+patch [-b --backup-if-mismatch --no-backup-if-mismatch -c --dry-run -e -f -F /[0-9]+/ -l -n --posix -s -t -T -u -Z -p /[0-9]+/] [-- -i] %*:s:define util-patch:write

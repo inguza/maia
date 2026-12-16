@@ -11,7 +11,10 @@ set -eo pipefail
 
 command="git mv"
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
 declare -A param
 parseparam
 
@@ -34,7 +37,7 @@ for argument in "${arguments[@]}"; do
 done
 
 source="${param[source]}"
-validate_path "$source"
+validate_path "$source" recursive
 destination="${param[destination]}"
 validate_path "$destination"
 git mv "${args[@]}" "$source" "$destination"

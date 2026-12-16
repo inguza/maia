@@ -1,3 +1,6 @@
 ----------------- Tool output manual start ------------------------------------
-file-to-see.txt
+Tool exited with code 2.
+
+
+ls: cannot access 'dir-empty/*': No such file or directory
 ----------------- Tool output manual end --------------------------------------

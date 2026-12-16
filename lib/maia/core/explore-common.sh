@@ -22,6 +22,8 @@ if ! declare -p DISCOVER_DIR_ENTRY_COUNTS >/dev/null 2>&1; then
     declare -gA DISCOVER_DIR_ENTRY_COUNTS=()
 fi
 
+. "$MAIA_CORE_LIB_DIR/file-approval.sh"
+
 # Clear the per-shell directory visit cache so the next explore rescans.
 explore_clear_visit_cache() {
     DISCOVER_VISITED_DIRS=()
@@ -43,6 +45,14 @@ explore_is_ignored_path() {
             .*|*~|*.swp|*.swo|*.tmp|*.temp|.#*|\#*\#) return 0 ;;
         esac
     done
+    return 1
+}
+
+explore_is_approval_denied() {
+    local path="${1#/}"
+    if [[ -n "$path" ]] && approval_file_path_is_denied "$path"; then
+        return 0
+    fi
     return 1
 }
 
@@ -133,6 +143,7 @@ explore_make_record() {
     local -n out_path="$out_path_name" out_value="$out_value_name"
     out_path=""
     out_value=""
+    explore_is_approval_denied "$logical" && return 1
     explore_resolve_path "$base_dir" "$logical" physical || return 1
     if [[ -d "$physical" && ! -L "$physical" ]]; then
         explore_normalize_path "$path" true out_path || return 1
@@ -160,7 +171,7 @@ explore_load_index() {
         is_dir=false
         [[ "$raw_path" == */ ]] && is_dir=true
         explore_normalize_path "$raw_path" "$is_dir" canonical || continue
-        if explore_is_ignored_path "$canonical"; then
+        if explore_is_ignored_path "$canonical" || explore_is_approval_denied "$canonical"; then
             continue
         fi
         _records["$canonical"]="$value"
@@ -261,6 +272,7 @@ explore_path() {
     for path in "$@"; do
         explore_normalize_path "$path" false logical || continue
         explore_is_ignored_path "$logical" && continue
+        explore_is_approval_denied "$logical" && continue
         queue_id="$logical"
         if [[ ! -v queued["$queue_id"] ]]; then
             queued["$queue_id"]=1
@@ -331,6 +343,7 @@ explore_path() {
                     [[ "$cached_line" =~ ^(.*)[[:space:]]([^[:space:]]+)$ ]] || continue
                     cached_path="${BASH_REMATCH[1]}"
                     cached_value="${BASH_REMATCH[2]}"
+                    explore_is_approval_denied "$cached_path" && continue
                     explore_set_record records new_count "$max_new_entries" "$max_budget" "$cached_path" "$cached_value" || continue
                     if [[ "$cached_path" == */ && "$depth" -gt 1 ]]; then
                         cache_key="$index_file|$base_dir|$cached_path"
@@ -369,6 +382,7 @@ explore_path() {
                 else
                     child_path="${dir%/}/$child_name"
                 fi
+                explore_is_approval_denied "$child_path" && continue
                 if [[ -d "$child" && ! -L "$child" ]]; then
                     explore_normalize_path "$child_path" true key || continue
                     value="${DISCOVER_DIR_ENTRY_COUNTS["$index_file|$base_dir|$key"]:-}"

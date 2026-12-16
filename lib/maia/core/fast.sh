@@ -66,7 +66,7 @@ resolve_workspace_base() { resolve_x_base "workspace" ; }
 
 # Enhanced resolve_workspace_name() supporting __SESSION_WORKSPACE__ indirection
 resolve_workspace_name() {
-    local ws="$1"
+    local ws="${1:-}"
     if [[ -z "$ws" && -n "${MAIA_WORKSPACE:-}" ]]; then
         ws="$MAIA_WORKSPACE"
     fi
@@ -80,16 +80,16 @@ resolve_workspace_name() {
 
 # If you pass a name, it uses that; otherwise it uses the active workspace.
 resolve_workspace_path() {
-    resolve_x_path "workspace" "$1"
+    resolve_x_path "workspace" "${1:-}"
 }
 
 # Accepts an optional name, else uses the active workspace.
 resolve_workspace_meta() {
-    resolve_x_meta "workspace" "workspace" "$1"
+    resolve_x_meta "workspace" "workspace" "${1:-}"
 }
 
 resolve_workspace_root() {
-    local ws_name=$1
+    local ws_name="${1:-}"
     local ws_meta="$(resolve_workspace_meta "$ws_name")"
     if [[ -f "$ws_meta" ]] ; then
 	myl_get "$ws_meta" 'path'
@@ -102,9 +102,9 @@ resolve_workspace_root() {
 resolve_session_base() { resolve_x_base "session" ; }
 
 resolve_session_name() {
-    local name="$1"
+    local name="${1:-}"
     if [[ -z "$name" ]] ; then
-	if [[ -n "$MAIA_SESSION" ]]; then
+	if [[ -n "${MAIA_SESSION:-}" ]]; then
 	    name="$MAIA_SESSION"
 	fi
     fi
@@ -114,9 +114,9 @@ resolve_session_name() {
     echo "$name"
 }
 
-resolve_session_path() { resolve_x_path "session" "$1"; }
+resolve_session_path() { resolve_x_path "session" "${1:-}"; }
 
-resolve_session_meta() { resolve_x_meta "session" "session" "$1" ; }
+resolve_session_meta() { resolve_x_meta "session" "session" "${1:-}" ; }
 
 read_session_workspace_raw() {
     local sess_name="$1"
@@ -139,7 +139,7 @@ read_session_profile_raw() {
 resolve_profile_base() { resolve_x_base "profile" ; }
 
 resolve_profile_name() {
-    local profile="$1"
+    local profile="${1:-}"
     if [[ -z "$profile" && -n "${MAIA_PROFILE:-}" ]]; then
         profile="$MAIA_PROFILE"
     fi

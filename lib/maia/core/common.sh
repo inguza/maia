@@ -71,6 +71,9 @@ declare -A DEFAULT_SETTINGS=(
     [default_workspace]='__SESSION_WORKSPACE__'
     [default_session_filesets]='__SESSION_NAME__'
     [default_session_extra_send_filesets]=''
+    # Policy control
+    [default_file_policy]="propose"
+    [default_exec_policy]="propose"
     # Tool control
     [mcp_servers]=''
     [max_tool_output]=32768
@@ -175,11 +178,10 @@ declare -A PROFILE_DIRS
 
 resolve_plugin_paths() {
     local type="$1"
-    local toscan="$MAIA_PLUGIN_PATH"
+    local toscan="${MAIA_PLUGIN_PATH:-}"
     if [[ -z "$toscan" ]] ; then
-        toscan="/etc/maia:$MAIA_PLUGINS_LIB_DIR"
+        toscan="/etc/maia:${MAIA_PLUGINS_LIB_DIR:-}"
     fi
-
     local dirs=()
     local path dir
 
@@ -413,12 +415,9 @@ is_first_letter_upper() {
 
 get_setting() {
     local param="$1"
-    local default="$2"
-    local var
-    if [[ ! -v SETTINGS["$param"] ]] ; then
-	var="$default"
-    else
-	var="${SETTINGS[$param]}"
+    local var=""
+    if [[ -v SETTINGS["$param"] ]]; then
+        var="${SETTINGS[$param]}"
     fi
     printf '%s' "$var"
     return 0
@@ -1124,7 +1123,7 @@ validate_workspace_exists() {
 
 resolve_profile_path() {
     local type="$1"
-    local name="$2"
+    local name="${2:-}"
     if [[ -z "$name" ]] ; then
 	name="$(resolve_profile_name)"
     fi
@@ -1557,7 +1556,7 @@ fileset_content_extract() {
     local sendset
     local default_filter="$(get_setting default_filter)"
     # MCP support
-    local serverscfg="$(get_setting mcp_servers empty)"
+    local serverscfg="$(get_setting mcp_servers)"
     local -a servers
     IFS="," read -ra servers <<< "$serverscfg"
     declare -A services

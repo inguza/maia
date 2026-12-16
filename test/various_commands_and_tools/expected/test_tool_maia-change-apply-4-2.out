@@ -1,0 +1,9 @@
+----------------- Tool output manual start ------------------------------------
+checking file dir-propose/1.txt
+patching file dir-propose/1.txt
+[NOTICE] Applied change '<dateandtime>-d56b40da-1'
+[NOTICE] Added new file 'dir-propose/1.txt' to active session filesets.
+[NOTICE] <dateandtime>-d56b40da-1 applied
+[NOTICE] <dateandtime>-d56b40da done
+[NOTICE] History file for session 'default' does not exist; skipping pruning
+----------------- Tool output manual end --------------------------------------

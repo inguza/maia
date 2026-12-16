@@ -252,6 +252,7 @@ handle_file_command() {
     # Load merged config
     local scope="session"
     load_settings "$scope"
+    . "$MAIA_CORE_LIB_DIR/file-approval.sh"
 
     # Determine active session and ensure it exists
     local session_name=$(resolve_session_name)
@@ -470,16 +471,17 @@ handle_file_command() {
                 fi
                 release_lock "$explore_lock"
 	    else
-                if [[ -f "$view_file" ]] ; then
-		    read_file "$view_file"
-		elif [[ -f "$index_file" ]] ; then
-                    acquire_lock "$explore_lock" "Waiting for exploration index lock..."
-                    if ! explore_generate_view "$index_file" "$view_file"; then
-			release_lock "$explore_lock"
-			die "Unable to generate the exploration view."
-                    fi
-		    release_lock "$explore_lock"
-		fi
+                # Regenerate from the policy-filtered index instead of trusting
+                # a cached view that may predate current deny rules.
+                acquire_lock "$explore_lock" "Waiting for exploration index lock..."
+                if ! explore_generate_view "$index_file" "$view_file"; then
+                    release_lock "$explore_lock"
+                    die "Unable to generate the exploration view."
+                fi
+                release_lock "$explore_lock"
+                if [[ -f "$view_file" ]]; then
+                    read_file "$view_file"
+                fi
             fi
             ;;
 
@@ -555,12 +557,9 @@ handle_file_command() {
             local replace_files=false
             [[ "$cmd" == "replace" ]] && replace_files=true
             shift
-            if [[ "$replace_files" == true ]]; then
-                clear_selected_filesets
-            fi
             local workspace_root=$(resolve_workspace_root "$session_ws")
 	    local -a servers
-	    local serverscfg="$(get_setting mcp_servers empty)"
+	    local serverscfg="$(get_setting mcp_servers)"
 	    IFS="," read -ra servers <<< "$serverscfg"
 	    declare -A services
 	    for server in "${servers[@]}" ; do
@@ -568,7 +567,48 @@ handle_file_command() {
 		local endpoint="${server#*=}"
 		services["$name"]="$endpoint"
 	    done
-            for path in "$@"; do
+            local -a expanded_entries=() checked_paths=()
+            local input_path input_file_part input_actual_file input_remainder input_filter_part input_abs input_name input_endpoint expanded_path
+            for input_path in "$@"; do
+                if line_is_disabled "$input_path"; then
+                    expanded_entries+=("$input_path")
+                    continue
+                fi
+                if [[ "$input_path" == *'|'* ]]; then
+                    input_file_part="${input_path%%|*}"
+                    input_filter_part="${input_path#*|}"
+                else
+                    input_file_part="$input_path"
+                    input_filter_part=""
+                fi
+                input_actual_file="${input_file_part%%:*}"
+                input_name="${input_file_part%%#*}"
+                input_endpoint="${services[$input_name]}"
+                if [[ "$input_file_part" == *'#'* && -n "$input_endpoint" ]]; then
+                    expanded_entries+=("$input_path")
+                    continue
+                fi
+                if [[ "$input_actual_file" == /* ]]; then
+                    input_abs="$input_actual_file"
+                else
+                    input_abs="$PWD/$input_actual_file"
+                fi
+                checked_paths=()
+                if ! approval_file_expand_and_check_paths checked_paths "$workspace_root" strict "$input_abs"; then
+                    die "One or more requested file paths are not permitted."
+                fi
+                input_remainder="${input_file_part#"$input_actual_file"}"
+                if [[ -n "$input_filter_part" ]]; then
+                    input_remainder+="|$input_filter_part"
+                fi
+                for expanded_path in "${checked_paths[@]}"; do
+                    expanded_entries+=("$expanded_path$input_remainder")
+                done
+            done
+            if [[ "$replace_files" == true ]]; then
+                clear_selected_filesets
+            fi
+            for path in "${expanded_entries[@]}"; do
                 local disabled_entry=false
                 if line_is_disabled "$path"; then
                     disabled_entry=true
@@ -602,7 +642,10 @@ handle_file_command() {
 		    if [[ "$file_part" == *'#'* && -n "$endpoint" ]] ; then
                         is_mcp=true
 		    else
-		        warn "File '$file_part' not found, skipping"
+                        local display_file
+                        display_file="$(realpath -m --relative-to "$workspace_root" "$abs")"
+                        display_file+="${file_part#"$actual_file"}"
+		        warn "File '$display_file' not found, skipping"
 			continue
 		    fi
                 fi
@@ -639,7 +682,6 @@ handle_file_command() {
 			info "Read only fileset $fs, skipping update."
 			continue
 		    fi
-
 		    add_file_to_fileset_file "$rel_path" "$fs"
                 done
             done
@@ -663,7 +705,7 @@ handle_file_command() {
 	discover)
 	    init_tool_search_dirs
 	    local -a servers
-	    local serverscfg="$(get_setting mcp_servers empty)"
+	    local serverscfg="$(get_setting mcp_servers)"
 	    IFS="," read -ra servers <<< "$serverscfg"
 	    for server in "${servers[@]}" ; do
 		local name="${server%%=*}"

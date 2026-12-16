@@ -11,12 +11,14 @@ set -eo pipefail
 
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/session-common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
 declare -A param
 parseparam
 
 if [[ "$TOOL_NAME" == "session-file-explore" ]]; then
     set_subsession "${param[session]:-}"
+    load_settings session
 fi
 workspace_root="$(resolve_workspace_root)"
 [[ -n "$workspace_root" && -d "$workspace_root" ]] || die "A workspace is required to explore pathspecs."
@@ -46,14 +48,25 @@ for pathspec in "${pathspecs[@]}"; do
     # A leading slash denotes a path from the workspace root, not a host path.
     while [[ "$pathspec" == /* ]]; do pathspec="${pathspec#/}"; done
     [[ -n "$pathspec" ]] || pathspec="."
-    [[ "$pathspec" == "." ]] || validate_path "$pathspec"
 
     matches=()
     mapfile_from_command matches compgen -G "./$pathspec" || true
     ((${#matches[@]} > 0)) || die "Pathspec '$pathspec' did not match any workspace paths."
-    paths+=("${matches[@]}")
+    expanded=()
+    if expand_file_pathspecs expanded filter "${matches[@]}"; then
+        :
+    else
+        pathspec_status=$?
+        if ((pathspec_status != 1)); then
+            exit "$pathspec_status"
+        fi
+    fi
+    paths+=("${expanded[@]}")
 done
 
+if ((${#paths[@]} == 0)); then
+    exit 0
+fi
 args+=("${paths[@]}")
 
 if [[ "$TOOL_NAME" == "session-file-explore" ]]; then

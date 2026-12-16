@@ -13,13 +13,15 @@ set -eo pipefail
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
+load_settings session
+
 declare -A param
 parseparam
 
 declare -A allowed
 
 declare -a paths=()
-parsepathspecs pathspecs
+parse_file_pathspecs paths strict "${param[pathspecs]:-}" --minimum 1 --recursive
 
 if ((${#paths[@]} == 0)); then
     echo "[WARNING] No paths specified."
@@ -31,13 +33,34 @@ if [[ -z "$destination" ]] ; then
     exit 5
 fi
 validate_path "$destination"
-
 session_name="$(resolve_session_name)"
 ws_path="$(resolve_workspace_path)"
 if [[ -z "$ws_path" ]] ; then
     die "No workspace defined."
 fi
 ws_changes="${ws_path}/changes/${session_name}"
+
+approval_move_into_destination=false
+if [[ -d "$destination" || ${#paths[@]} -gt 1 ]]; then
+    approval_move_into_destination=true
+fi
+declare -a approval_targets=()
+for source in "${paths[@]}"; do
+    if [[ "$approval_move_into_destination" == true ]]; then
+        approval_targets+=("${destination%/}/$(basename -- "${source%/}")")
+    else
+        approval_targets+=("$destination")
+    fi
+done
+for target in "${approval_targets[@]}"; do
+    validate_path "$target"
+done
+source_policy="$(approval_file_decision move-source "${paths[@]}")"
+target_policy="$(approval_file_decision move-target "${approval_targets[@]}")"
+if [[ "$source_policy" == deny || "$target_policy" == deny ]]; then
+    printf '[NOTICE] The requested file move is denied.\n'
+    exit 0
+fi
 
 baseid="${ASSISTANT_BASEID}"
 index="$(find_index "$ws_changes" "$baseid")"
@@ -111,16 +134,7 @@ fi
 # * join to one entry
 write_meta "$ws_changes" "$baseid" "$index" "${paths[*]}"
 
-declare -a targets=()
-for source in "${paths[@]}"; do
-    if [[ "$move_into_destination" == true ]]; then
-        target="${destination%/}/$(basename -- "${source%/}")"
-    else
-        target="$destination"
-    fi
-    targets+=("$target")
-done
-if approval_is_allowed move-source "${paths[@]}" && approval_is_allowed move-target "${targets[@]}"; then
+if [[ "$source_policy" == allow && "$target_policy" == allow ]]; then
     "$MAIA_BIN" change run "$id" >/dev/null 2>&1 || true
     status_file="$ws_changes/${id}-finished.exit_status"
     if [[ -f "$status_file" && "$(read_file "$status_file")" == "0" ]]; then

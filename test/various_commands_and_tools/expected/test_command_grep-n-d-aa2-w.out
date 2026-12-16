@@ -1,0 +1,7 @@
+----------------- Tool output manual start ------------------------------------
+Tool exited with code 1.
+
+
+[WARNING] Access to dir-denied2/* is denied.
+[ERROR] The command was not run because an argument is unsafe or a path argument is denied by file policy.
+----------------- Tool output manual end --------------------------------------

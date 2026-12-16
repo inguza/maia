@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -35,7 +39,20 @@ for argument in "${arguments[@]}"; do
     args+=("$argument")
 done
 
-declare -a paths=()
-parsepathspecs pathspecs
+pathspecs_json="${param[pathspecs]:-[]}"
+declare -a paths=() path_check_options=(--minimum 1 --recursive)
+case "$subcmd" in
+    status|log|clean)
+        path_check_options+=(--default-root .)
+        ;;
+esac
+case "$subcmd" in
+    status|log)
+        parse_file_pathspecs paths filter "$pathspecs_json" "${path_check_options[@]}"
+        ;;
+    *)
+        parse_file_pathspecs paths strict "$pathspecs_json" "${path_check_options[@]}"
+        ;;
+esac
 
 git "$subcmd" "${args[@]}" -- "${paths[@]}"

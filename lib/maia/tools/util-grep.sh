@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -24,16 +28,24 @@ declare -a arguments=()
 parsearguments
 
 declare -a args=(-E)
+recursive=false
 for argument in "${arguments[@]}"; do
     if ! is_allowed_argument "$argument"; then
         echo "[ERROR] Argument '$argument' is not allowed for '$command': $argument" >&2
 	exit 2
     fi
+    if [[ "$argument" =~ ^-[^-]*[Rr] ]]; then
+        recursive=true
+    fi
     args+=("$argument")
 done
 
-declare -a paths=()
-parsepathspecs pathspecs
+pathspecs_json="${param[pathspecs]:-[]}"
+declare -a paths=() path_check_options=(--minimum 1)
+if [[ "$recursive" == true ]]; then
+    path_check_options+=(--recursive --default-root .)
+fi
+parse_file_pathspecs paths filter "$pathspecs_json" "${path_check_options[@]}"
 searchpattern="$(printf '%b' "${param[searchpattern]}")"
 
 before="${param["before-context"]:-}"

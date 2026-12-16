@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -34,8 +38,8 @@ for argument in "${arguments[@]}"; do
     args+=("$argument")
 done
 
-path="${param[path]}"
-if [[ -n "$path" ] ; then
+path="${param[path]:-}"
+if [[ -n "$path" ]]; then
     validate_path "$path"
 fi
 $command "${args[@]}" "$path"

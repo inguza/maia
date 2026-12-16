@@ -1,0 +1,6 @@
+----------------- Tool output manual start ------------------------------------
+Tool exited with code 2.
+
+
+ls: cannot access 'dir-xx/*': No such file or directory
+----------------- Tool output manual end --------------------------------------

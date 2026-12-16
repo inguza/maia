@@ -528,22 +528,30 @@ add_file_to_session_filesets() {
     read -ra sess_fs <<< "$expanded_filesets"
     local workspace_root="$(resolve_workspace_root "$ws_name")"
     local ws_root=$(resolve_workspace_path "$ws_name")
-    if [[ ! -e "$workspace_root/$file" ]] ; then
-	warn "File $file does not exist in workspace $ws_name."
-	return
+    local -a checked_files=()
+    if ! approval_file_expand_and_check_paths checked_files "$workspace_root" strict "$file"; then
+        warn "Fileset entry '$file' was not added because it is not permitted."
+        return
     fi
-    local fsname
-    for fsname in "${sess_fs[@]}"; do
-	local fs="$ws_root/${fsname}.fileset"
-	if [[ ! -e "$fs" ]] ; then
-	    warn "Fileset '$fs' does not exist in worspace '$ws_name'."
+    local file_path
+    for file_path in "${checked_files[@]}"; do
+        if [[ ! -e "$workspace_root/$file_path" ]] ; then
+	    warn "File $file_path does not exist in workspace $ws_name."
 	    continue
-	fi
-	if [[ ! -w "$fs" ]] ; then
-	    warn "Fileset '$fs' read-only, skipping."
-	    continue
-	fi
-	add_file_to_fileset_file "$file" "$fs"
+        fi
+        local fsname
+        for fsname in "${sess_fs[@]}"; do
+	    local fs="$ws_root/${fsname}.fileset"
+	    if [[ ! -e "$fs" ]] ; then
+	        warn "Fileset '$fs' does not exist in worspace '$ws_name'."
+	        continue
+	    fi
+	    if [[ ! -w "$fs" ]] ; then
+	        warn "Fileset '$fs' read-only, skipping."
+	        continue
+	    fi
+	    add_file_to_fileset_file "$file_path" "$fs"
+        done
     done
 }
 
@@ -798,6 +806,7 @@ handle_change_command() {
 
     local scope="session"
     load_settings "$scope"
+    . "$MAIA_CORE_LIB_DIR/file-approval.sh"
 
     local cmd=$1
     shift
@@ -818,7 +827,7 @@ handle_change_command() {
 	UPDATE_HISTORY=$(get_setting prune_when_skipped)
     fi
     DRY_RUN=false
-    AUTO_ADD=$(get_setting auto_add_new_files_on_apply true)
+    AUTO_ADD=$(get_setting auto_add_new_files_on_apply)
     while [[ "$1" =~ ^-- ]]; do
 	case "$1" in
 	    --update-history) UPDATE_HISTORY=true;  shift;;

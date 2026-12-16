@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 command="git commit"
@@ -36,6 +40,6 @@ message="${param[message]}"
 
 
 declare -a paths=()
-parsepathspecs pathspecs
+parse_file_pathspecs paths strict "${param[pathspecs]:-}" --minimum 1 --recursive --default-root .
 
 git commit "${args[@]}" -m "$message" -- "${paths[@]}"

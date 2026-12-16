@@ -13,6 +13,8 @@ set -eo pipefail
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
+load_settings session
+
 declare -A param
 parseparam
 
@@ -26,7 +28,14 @@ fi
 ws_changes="${ws_path}/changes/${session_name}"
 
 path="$(printf '%b' "${param[path]}")"
-validate_path "$path"
+declare -a checked_paths=()
+expand_file_pathspecs checked_paths strict --maximum 1 "$path"
+path="${checked_paths[0]}"
+policy="$(approval_file_decision change "$path")"
+if [[ "$policy" == deny ]]; then
+    printf '[NOTICE] The requested file change is denied.\n'
+    exit 0
+fi
 
 baseid="${ASSISTANT_BASEID}"
 index="$(find_index "$ws_changes" "$baseid")"
@@ -66,7 +75,7 @@ else
     elif [[ -e "$xpath" && ! -e "$pfile" ]] ; then
 	rm -f "$wpath"
 	write_meta "$ws_changes" "$baseid" "$index" "$path"
-        if approval_is_allowed change "$path"; then
+        if [[ "$policy" == allow ]]; then
             printf '%b' "[NOTICE] The requested text could not be matched exactly, so no changes were applied and the file is unchanged.\nChange ID: $id\nResolve the change manually before applying or skipping it.\n"
         else
             printf '%b' "[NOTICE] The requested file change requires approval. The requested text could not be matched exactly, so no changes were applied and the file is unchanged.\nChange ID: $id\nResolve the change manually before applying or skipping it.\n"
@@ -81,7 +90,7 @@ else
 	mv "$xpath" "$xnewpath"
 	write_meta "$ws_changes" "$baseid" "$index" "$path"
 	write_meta "$ws_changes" "$baseid" "$nextindex" "$path"
-        if approval_is_allowed change "$path"; then
+        if [[ "$policy" == allow ]]; then
             printf '%b' "[NOTICE] Only some requested text could be matched. No part was applied and the file is unchanged.\nChange ID: $id (matched patch portion)\nChange ID: $nextid (manual-resolution portion)\nResolve both portions manually before applying or skipping them.\n"
         else
             printf '%b' "[NOTICE] The requested file change requires approval. Only some requested text could be matched; no part was applied and the file is unchanged.\nChange ID: $id (matched patch portion)\nChange ID: $nextid (manual-resolution portion)\nReview both portions and resolve the unmatched text before applying or skipping them.\n\nThe content of the matched patch portion is the following:"
@@ -90,7 +99,7 @@ else
 	trigger_event "post-change-create" "${baseid}-${nextindex}"
     else
 	write_meta "$ws_changes" "$baseid" "$index" "$path"
-        if approval_is_allowed change "$path"; then
+        if [[ "$policy" == allow ]]; then
             if "$MAIA_BIN" change apply "$id" >/dev/null 2>&1; then
                 printf '[NOTICE] The requested change has been applied and the file has been updated.\nChange ID: %s\n' "$id"
                 exit 0

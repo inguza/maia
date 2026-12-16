@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -29,6 +33,6 @@ if [[ -n "$lines" && "$lines" =~ ^[0-9]+$ ]] ; then
 fi
 
 declare -a paths=()
-parsepathspecs filespecs
+parse_file_pathspecs paths filter "${param[filespecs]:-}"
 
 $command "${args[@]}" "${paths[@]}"

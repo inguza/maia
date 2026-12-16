@@ -6,7 +6,170 @@
 # Commercial licensing is available separately.
 #
 
-. "$MAIA_CORE_LIB_DIR/approval-common.sh"
+. "$MAIA_CORE_LIB_DIR/file-approval.sh"
+
+# Return the higher of two access status values.
+access_status()
+{
+    local first="$1" second="$2"
+    if ((first > second)); then
+        printf '%s' "$first"
+    else
+        printf '%s' "$second"
+    fi
+}
+
+# Return:
+#   0: allowed
+#   1: outside the workspace
+#   3: denied explicitly or because the path could not be resolved
+# If multiple conditions apply, return the highest status.
+validate_path()
+{
+    local path="$1" recursive="${2:-nonrecursive}"
+    path="${path#./}"
+
+    local basedir resolved status=0
+    basedir="$(pwd -P)" || die "Fatal error."
+
+    # Resolve existing symlinks, including symlinked parent directories of a
+    # not-yet-created target, then ensure the result remains beneath the cwd.
+    if resolved="$(realpath -m -- "$path" 2>/dev/null)"; then
+        if [[ "$basedir" == "/" ]]; then
+            case "$resolved" in
+                /*)
+                    path="${resolved#/}"
+                    if [[ -z "$path" ]]; then
+                        path="."
+                    fi
+                    ;;
+                *)
+                    printf '[ERROR] Path resolves outside the workspace: %s\n' "$path" >&2
+                    status=$(access_status 1 "$status")
+                    ;;
+            esac
+        else
+            case "$resolved" in
+                "$basedir")
+                    path="."
+                    ;;
+                "$basedir"/*)
+                    path="${resolved#"$basedir"/}"
+                    ;;
+                *)
+                    printf '[ERROR] Path resolves outside the workspace: %s\n' "$path" >&2
+                    status=$(access_status 1 "$status")
+                    ;;
+            esac
+        fi
+    else
+        printf '[ERROR] Unable to resolve path: %s\n' "$path" >&2
+        status=$(access_status 3 "$status")
+    fi
+
+    if [[ "$recursive" == recursive ]]; then
+        if approval_file_path_may_reach_denied "$path"; then
+            printf '[ERROR] Access to %s is denied.\n' "$path" >&2
+            status=$(access_status 3 "$status")
+        fi
+    elif approval_file_path_is_denied "$path"; then
+        printf '[ERROR] Access to %s is denied.\n' "$path" >&2
+        status=$(access_status 3 "$status")
+    fi
+    return "$status"
+}
+
+# Expand one pathspec and check each resulting path using file-approval policy.
+# Options such as --recursive, --minimum, --maximum, and --default-root are
+# passed through to the shared approval helper. Nonrecursive checking is default.
+expand_file_pathspec()
+{
+    local output_name="$1" mode="$2"
+    shift 2
+    local workspace_root
+    workspace_root="$(resolve_workspace_root)"
+    approval_file_expand_and_check_paths "$output_name" "$workspace_root" "$mode" "$@"
+}
+
+# Expand and check a list of pathspecs. Recursive checking is opt-in with
+# --recursive; strict or filter handling remains the positional mode.
+expand_file_pathspecs()
+{
+    local output_name="$1" mode="$2"
+    shift 2
+    local workspace_root
+    workspace_root="$(resolve_workspace_root)"
+    approval_file_expand_and_check_paths "$output_name" "$workspace_root" "$mode" "$@"
+}
+
+# Parse a JSON array of pathspecs, then expand and check its entries.
+# Options: --recursive, --minimum <count>, --default-root <path>.
+# A default root is checked only when the input array is empty; it is not
+# appended to the returned paths, preserving the wrapped command's defaults.
+# Usage: parse_file_pathspecs <output-array> <strict|filter> <json> [options]
+parse_file_pathspecs()
+{
+    local output_name="$1" mode="$2" json="$3" minimum=1 maximum="" recursive=false default_root="" status
+    shift 3
+    while (($# > 0)); do
+        case "$1" in
+            --recursive)
+                recursive=recursive
+                shift
+                ;;
+            --minimum)
+                minimum="$2"
+                shift 2
+                ;;
+            --maximum)
+                maximum="$2"
+                shift 2
+                ;;
+            --default-root)
+                default_root="$2"
+                shift 2
+                ;;
+            --)
+                shift
+                break
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+    local workspace_root
+    local -a input_paths=() expanded_paths=() check_options=(--minimum "$minimum")
+    local -n output_paths="$output_name"
+    if [[ -n "$json" ]]; then
+        if ! mapfile_from_json input_paths "$json"; then
+            printf '[ERROR] Pathspec JSON parse error.\n' >&2
+            return 5
+        fi
+    fi
+
+    if [[ -n "$maximum" ]]; then
+        check_options+=(--maximum "$maximum")
+    fi
+    if [[ "$recursive" == true ]]; then
+        check_options+=(--recursive)
+    fi
+    if [[ -n "$default_root" ]]; then
+        check_options+=(--default-root "$default_root")
+    fi
+    workspace_root="$(resolve_workspace_root)"
+    if approval_file_expand_and_check_paths expanded_paths "$workspace_root" "$mode" "${check_options[@]}" -- "${input_paths[@]}"; then
+        output_paths+=("${expanded_paths[@]}")
+        return 0
+    else
+        status=$?
+    fi
+
+    if ((status == 1)); then
+        return 6
+    fi
+    return "$status"
+}
 
 find_unique_filename() {
     local n=1
@@ -168,41 +331,3 @@ write_meta() {
     fi
 }
 
-# Return success if every relative workspace path has an approval for the action.
-# Usage: approval_is_allowed <action> <path> [<path> ...]
-approval_is_allowed() {
-    if [[ $# -lt 2 ]]; then
-        return 1
-    fi
-    local action="$1"
-    shift
-
-    local rules_file rule pattern rule_action path path_allowed
-    rules_file="$(file_for_scope session file-approval.txt)"
-    if [[ -z "$rules_file" || ! -f "$rules_file" ]]; then
-        return 1
-    fi
-
-    for path in "$@"; do
-        path_allowed=false
-        while IFS= read -r rule || [[ -n "$rule" ]]; do
-            rule="$(strip_cr "$rule")"
-            [[ -z "$rule" || "$rule" =~ ^[[:space:]]*# ]] && continue
-            line_is_disabled "$rule" && continue
-            [[ "$rule" == *:* ]] || continue
-            pattern="${rule%:*}"
-            rule_action="${rule##*:}"
-            if ! approval_effect_allows file "$rule_action" "$action"; then
-                continue
-            fi
-            if [[ "$path" == $pattern ]]; then
-                path_allowed=true
-                break
-            fi
-        done < "$rules_file"
-        if [[ "$path_allowed" != true ]]; then
-            return 1
-        fi
-    done
-    return 0
-}

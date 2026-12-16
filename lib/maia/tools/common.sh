@@ -74,23 +74,6 @@ is_allowed_argument() {
     return 0
 }
 
-validate_path()
-{
-    local path="$1"
-
-    # Must be relative
-    if [[ "$path" == /* || "$path" == "~"* ]]; then
-        echo "[ERROR] Path must be relative to the workspace: $path"
-	exit 1
-    fi
-
-    # No .. path components
-    if [[ "$path" == ".." || "$path" == ../* || "$path" == */../* || "$path" == */.. ]]; then
-        echo "[ERROR] Path must not contain '..': $path"
-	exit 2
-    fi
-}
-
 prune_tool_call_arguments() {
     local history_file="$(resolve_history_meta)"
     ensure_history_exists "$history_file"
@@ -101,34 +84,4 @@ prune_tool_call_arguments() {
     fi
 }
 
-# Adds entries to the global variable paths
-# it does not reset it.
-parsepathspecs() {
-    local specparam="$1"
-    local path match
-    local raw="${param[$specparam]:-}"
-    local -a input_paths=()
-    local -a matches=()
-
-    if [[ -n "$raw" ]]; then
-        if ! mapfile_from_json input_paths "$raw"; then
-            echo "[ERROR] $specparam parse error." >&2
-            return 3
-        fi
-    fi
-
-    for path in "${input_paths[@]}"; do
-        validate_path "$path"
-        matches=()
-
-        mapfile_from_command matches compgen -G "$path" || true
-
-        if ((${#matches[@]})); then
-            paths+=("${matches[@]}")
-        else
-            # Preserve unmatched patterns so the command can report the error.
-            paths+=("$path")
-        fi
-    done
-}
 

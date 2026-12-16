@@ -1,0 +1,9 @@
+----------------- Tool output manual start ------------------------------------
+checking file 1.txt
+patching file 1.txt
+[NOTICE] Applied change '<dateandtime>-bca02770-1'
+[NOTICE] Added new file '1.txt' to active session filesets.
+[NOTICE] <dateandtime>-bca02770-1 applied
+[NOTICE] <dateandtime>-bca02770 done
+[NOTICE] History file for session 'default' does not exist; skipping pruning
+----------------- Tool output manual end --------------------------------------

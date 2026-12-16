@@ -24,6 +24,7 @@ mcp_servers
 default_session_filesets
 default_profile
 max_input_tokens
+default_exec_policy
 default_agent_skill_allow
 default_agent_skill_forget
 default_agent_tool_restrict
@@ -40,6 +41,7 @@ top_p
 prune_when_skipped
 default_filter
 default_agent_tool_allow
+default_file_policy
 default_session_extra_send_filesets
 auto_add_new_files_on_apply
 temperature

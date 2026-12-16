@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -36,8 +40,13 @@ for argument in "${arguments[@]}"; do
 done
 
 treeish="${param[tree-ish]}"
-declare -a paths=()
-parsepathspecs pathspecs
+pathspecs_json="${param[pathspecs]:-[]}"
+declare -a paths=() path_check_options=(--minimum 1 --recursive --default-root .)
+if [[ "$subcmd" == diff ]]; then
+    parse_file_pathspecs paths filter "$pathspecs_json" "${path_check_options[@]}"
+else
+    parse_file_pathspecs paths strict "$pathspecs_json" "${path_check_options[@]}"
+fi
 
 declare -a reset_args=("${args[@]}")
 if [[ -n "$tree-ish" ]] ; then

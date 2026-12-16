@@ -2,5 +2,5 @@
 Tool exited with code 2.
 
 
-[ERROR] Path must not contain '..': x/../../1.txt
+[ERROR] Path resolves outside the workspace: x/../../1.txt
 ----------------- Tool output manual end --------------------------------------

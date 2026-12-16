@@ -25,6 +25,9 @@ if [[ ! -v param[$fileparam] ]] ; then
     die "Missing parameter $fileparam."
 fi
 
+if [[ "$TOOL_NAME" == "session-file-remember" ]] ; then
+    set_subsession "${param[session]:-}"
+fi
 startline="${param[startline]:-}"
 endline="${param[endline]:-}"
 # Correction for AI malfunction
@@ -56,7 +59,7 @@ for filepattern in "${filepatterns[@]}" ; do
 	fi
 	if [[ ! -f "$file" ]] ; then
 	    # Unlikely to appear but it could happen if the file is just removed
-	    warn "$file not found, skipping."	    
+	    warn "$file not found, skipping."       
 	    continue
 	fi
 	if [[ -n "$startline" || -n "$endline" ]] ; then
@@ -68,7 +71,6 @@ for filepattern in "${filepatterns[@]}" ; do
 done
 
 if [[ "$TOOL_NAME" == "session-file-remember" ]] ; then
-    set_subsession "${param[session]:-}"
     "$MAIA_BIN" file remember "${filedefs[@]}" 2>&1 | session_filter
 else
     "$MAIA_BIN" file remember "${filedefs[@]}"

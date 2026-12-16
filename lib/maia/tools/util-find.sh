@@ -9,7 +9,11 @@
 
 set -euo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -66,6 +70,8 @@ if [[ -n "$ipathpattern" ]] ; then
     args+=(-ipath "$ipathpattern")
 fi
 
+pathspecs_json="${param[pathspecs]:-[]}"
 declare -a paths=()
-parsepathspecs pathspecs
+parse_file_pathspecs paths filter "$pathspecs_json" --minimum 1 --recursive --default-root .
+
 find -P "${paths[@]}" "${args[@]}" | grep -v "/\."

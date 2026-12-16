@@ -12,6 +12,8 @@
 . "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 . "$MAIA_TOOLS_LIB_DIR/exec-common.sh"
 
+load_settings session
+
 declare -A param
 parseparam
 
@@ -41,19 +43,25 @@ if ! cd "$ws_root"; then
     die "Cannot change to workspace root."
 fi
 
-if exec_approval_is_allowed "$command_name" "${command_args[@]}"; then
-    # Execute the exact argv returned by the approval matcher. No shell is
-    # involved, and this approved path creates no proposal or change-log entry.
-    "$command_name" "${EXEC_APPROVED_ARGS[@]}"
-    exit $?
-else
-    approval_status=$?
-    if ((approval_status != 1)); then
-        die "Unsafe path operand in approved command '$command_name'."
-    fi
+if ! exec_approval_decision "$command_name" "${command_args[@]}"; then
+    die "The command was not run because an argument is unsafe or a path argument is denied by file policy."
 fi
+case "$EXEC_APPROVAL_DECISION" in
+    allow)
+        # Execute the exact argv returned by the policy matcher. No shell is
+        # involved, and an allowed command creates no pending change.
+        "$command_name" "${EXEC_APPROVED_ARGS[@]}"
+        exit $?
+        ;;
+    deny)
+        printf '[NOTICE] The requested command is denied.\n'
+        exit 0
+        ;;
+    propose)
+        ;;
+esac
 
-# Approval failed: save a shell-quoted, single-command proposal for review.
+# Approval is required: save a shell-quoted, single-command proposal for review.
 requested_command=""
 printf -v quoted '%q' "$command_name"
 requested_command="$quoted"
@@ -70,5 +78,5 @@ wpath="$(shell_file_name "$ws_changes" "$id")"
 mkdir -p "$(dirname "$wpath")"
 printf '%s\n' "$requested_command" > "$wpath"
 write_meta "$ws_changes" "$baseid" "$index" "" "shell exec"
-printf '%b' "[NOTICE] Command execution was not approved.\nChange ID: $id\n\nThe requested command is now represented by this pending change id.\n"
+printf '%b' "[NOTICE] The requested command requires user approval. It has not been run.\nChange ID: $id\nThe user must review and approve or skip this command before it can be run.\n"
 exit 0

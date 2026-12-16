@@ -9,7 +9,13 @@
 
 set -euo pipefail
 
+export MAIA_CORE_LIB_DIR="$(dirname "$0")/../lib/maia/core"
+export MAIA_SESSION="default"
+export MAIA_CONFIG_DIR="$(dirname "$0")/../lib/maia/config"
+export MAIA_PROFILES_LIB_DIR=""
 source "$(dirname "$0")/common.sh"
+source "$(dirname "$0")/../lib/maia/core/common.sh"
+#
 source "$(dirname "$0")/../lib/maia/core/explore-common.sh"
 
 test_start

@@ -481,7 +481,7 @@ handle_tool_command() {
             refresh_allowed_toolset_files "$scope" "$filepath"
             ;;
 	discover)
-	    local serverscfg="$(get_setting mcp_servers empty)"
+	    local serverscfg="$(get_setting mcp_servers)"
 	    IFS="," read -ra servers <<< "$serverscfg"
 	    for server in "${servers[@]}" ; do
 		local name="${server%%=*}"

@@ -13,6 +13,8 @@ set -eo pipefail
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
+load_settings session
+
 declare -A param
 parseparam
 
@@ -26,7 +28,14 @@ fi
 ws_changes="${ws_path}/changes/${session_name}"
 
 path="$(printf '%b' "${param[path]}")"
-validate_path "$path"
+declare -a checked_paths=()
+expand_file_pathspecs checked_paths strict --maximum 1 "$path"
+path="${checked_paths[0]}"
+policy="$(approval_file_decision append "$path")"
+if [[ "$policy" == deny ]]; then
+    printf '[NOTICE] The requested file append is denied.\n'
+    exit 0
+fi
 baseid="${ASSISTANT_BASEID}"
 index="$(find_index "$ws_changes" "$baseid")"
 id="${baseid}-${index}"
@@ -58,7 +67,7 @@ if [[ -e "$pfile" && ! -s "$pfile" ]] ; then
     fi
 else
     write_meta "$ws_changes" "$baseid" "$index" "$path"
-    if approval_is_allowed append "$path"; then
+    if [[ "$policy" == allow ]]; then
         if ! "$MAIA_BIN" change apply "$id" >/dev/null 2>&1; then
             printf '[ERROR] The requested file change could not be applied. Check the file state before retrying.\nChange ID: %s\n' "$id" >&2
             exit 1

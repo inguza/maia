@@ -1,0 +1,6 @@
+----------------- Tool output manual start ------------------------------------
+Tool exited with code 2.
+
+
+grep: dir-writable2/*: No such file or directory
+----------------- Tool output manual end --------------------------------------

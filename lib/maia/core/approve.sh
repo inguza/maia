@@ -20,12 +20,28 @@ USAGE
 Manage file approvals (default), execution approvals, or execution-definition
 bundles. Each type is stored independently in the selected scope.
 
-Possible actions to approve:
- - append - Append data to a file
- - create - Create a file
- - change - Change content in a file (also allows append)
- - delete - Delete a file
- - write  - Allows create and change. Also allow a file to be moved.
+File approval actions:
+ - append    Append data to a file
+ - create    Create a file
+ - change    Change content in a file (also allows append)
+ - delete    Delete a file
+ - write     Allows create, change, and moving a file
+ - propose   Create a change proposal for matching file operations
+ - deny      Forbid matching file access and operations
+ - readonly  Allow reads, but deny file modifications
+
+Unmatched file operations use default_file_policy setting.
+File deny rules are checked when files are added or copied into a fileset; existing fileset entries are not rechecked when a rule is added.
+
+
+Exec approval actions:
+
+ - propose   Create a exec proposel for matching command operation
+ - deny      Forbid exec
+ - exec	     Allow execution
+ - define    Define a tool name
+
+Unmatched exec operations use default_exec_policy setting.
 
 
 COMMANDS
@@ -149,7 +165,7 @@ _approve_compile_exec_cache() {
     cache_file="$session_path/exec-approval.rules"
 
     fingerprint="$({
-        printf '%s\n' 'exec-approval-cache-v1'
+        printf '%s\n' 'exec-approval-cache-v2'
         for source in "${source_files[@]}"; do
             printf 'SOURCE:%s\n' "$source"
             if [[ -n "$source" && -f "$source" ]]; then
@@ -179,10 +195,7 @@ _approve_compile_exec_cache() {
             continue
         fi
         while IFS= read -r line || [[ -n "$line" ]]; do
-            line="$(strip_cr "$line")"
-            if [[ -z "$line" ]] || line_is_comment "$line" || line_is_disabled "$line"; then
-                continue
-            fi
+            approval_rule_parse_line "$line" line || continue
             if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
                 body="${BASH_REMATCH[1]}"
                 spec="${BASH_REMATCH[2]}"
@@ -202,6 +215,8 @@ _approve_compile_exec_cache() {
                 fi
             elif [[ "$line" == *:exec ]]; then
                 candidates+=("${line%:exec}")
+            elif [[ "$line" == *:deny || "$line" == *:propose ]]; then
+                direct_rules+=("$line")
             elif [[ "$line" =~ ^([^[:space:]:]+):([^[:space:]]+)$ ]]; then
                 grants_names+=("${BASH_REMATCH[1]}")
                 grants_effects+=("${BASH_REMATCH[2]}")
@@ -320,10 +335,7 @@ _approve_list_exec_definitions() {
             continue
         fi
         while IFS= read -r line || [[ -n "$line" ]]; do
-            line="$(strip_cr "$line")"
-            if [[ -z "$line" ]] || line_is_comment "$line" || line_is_disabled "$line"; then
-                continue
-            fi
+            approval_rule_parse_line "$line" line || continue
             if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
                 body="${BASH_REMATCH[1]}"
                 spec="${BASH_REMATCH[2]}"
@@ -344,6 +356,8 @@ _approve_list_exec_definitions() {
                 fi
             elif [[ "$line" == *:exec ]]; then
                 candidates+=("${line%:exec}")
+            elif [[ "$line" == *:deny || "$line" == *:propose ]]; then
+                : # Policy rules are not profile grants.
             elif [[ "$line" =~ ^([^[:space:]:]+):([^[:space:]]+)$ ]]; then
                 grant_names+=("${BASH_REMATCH[1]}")
                 grant_effects+=("${BASH_REMATCH[2]}")

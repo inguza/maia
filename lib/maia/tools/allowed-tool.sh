@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -36,6 +40,6 @@ for argument in "${arguments[@]}"; do
 done
 
 declare -a paths=()
-parsepathspecs "$xspecparam"
+parse_file_pathspecs paths filter "${param[$xspecparam]:-}"
 
 $command "${args[@]}" "${paths[@]}"

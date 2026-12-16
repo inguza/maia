@@ -12,7 +12,11 @@ set -eo pipefail
 subcmd="diff"
 command="git $subcmd"
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -34,8 +38,9 @@ for argument in "${arguments[@]}"; do
     args+=("$argument")
 done
 
+pathspecs_json="${param[pathspecs]:-[]}"
 declare -a paths=()
-parsepathspecs pathspecs
+parse_file_pathspecs paths filter "$pathspecs_json" --minimum 1 --recursive --default-root .
 treeish="${param[tree-ish]}"
 
 declare -a diff_args=("${args[@]}")

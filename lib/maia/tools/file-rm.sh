@@ -13,13 +13,15 @@ set -eo pipefail
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
+load_settings session
+
 declare -A param
 parseparam
 
 declare -A allowed
 
 declare -a paths=()
-parsepathspecs pathspecs
+parse_file_pathspecs paths strict "${param[pathspecs]:-}" --minimum 1 --recursive
 if ((${#paths[@]} == 0)); then
     echo "[WARNING] No paths specified."
     exit 4
@@ -31,6 +33,12 @@ if [[ -z "$ws_path" ]] ; then
     die "No workspace defined."
 fi
 ws_changes="${ws_path}/changes/${session_name}"
+
+policy="$(approval_file_decision delete "${paths[@]}")"
+if [[ "$policy" == deny ]]; then
+    printf '[NOTICE] The requested file deletion is denied.\n'
+    exit 0
+fi
 
 baseid="${ASSISTANT_BASEID}"
 index="$(find_index "$ws_changes" "$baseid")"
@@ -77,7 +85,7 @@ printf '\n' >> "$wpath"
 
 write_meta "$ws_changes" "$baseid" "$index" "${paths[*]}"
 
-if approval_is_allowed delete "${paths[@]}"; then
+if [[ "$policy" == allow ]]; then
     "$MAIA_BIN" change run "$id" >/dev/null 2>&1 || true
     status_file="$ws_changes/${id}-finished.exit_status"
     if [[ -f "$status_file" && "$(read_file "$status_file")" == "0" ]]; then

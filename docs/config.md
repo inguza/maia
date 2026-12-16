@@ -68,6 +68,8 @@ Examples: `file_handling_mode_mistral_24b`, `reasoning_effort_gpt_5`, `reasoning
 
 ## Skills and tools
 
+* `default_file_policy` — Default file read and modification polity. Can take the values approve, propose (default) and deny.
+* `default_exec_policy` — Default command-exec polity. Can take the values approve, propose (default) and deny.
 * `additional_skill_paths` — Additional paths from which skills are discovered.
 * `additional_tool_paths` — Additional paths from which tools are discovered.
 * `mcp_servers` — MCP servers configured for MAIA.

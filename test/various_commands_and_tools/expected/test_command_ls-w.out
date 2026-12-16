@@ -1,0 +1,28 @@
+----------------- Tool output manual start ------------------------------------
+[WARNING] Recursive access to dir-denied is denied.
+[WARNING] Recursive access to dir-denied2 is denied.
+[WARNING] Recursive access to dir-mixed is denied.
+file-to-see.txt
+
+dir-empty:
+
+dir-propos:
+dd.txt
+
+dir-propos2:
+
+dir-propose:
+cc.txt
+
+dir-propose2:
+
+dir-readonly:
+bb.txt
+
+dir-readonly2:
+
+dir-writable:
+ee.txt
+
+dir-writable2:
+----------------- Tool output manual end --------------------------------------

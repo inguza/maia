@@ -42,20 +42,48 @@ are allowed.
 Rule elements are matched in the order written:
 
 ```text
-{ <string> ... }         silently inject literal string(s) at this position
-[ <option-pattern> ... ] allow options at this position
-[ ... { <option> ... } ] allow options and ensure these options in the group
-<argument-pattern>       match one argument
-§<n>                     match exactly n ordinary arguments
-§*                       match zero or more ordinary arguments
-§+                       match one or more ordinary arguments
-%<n>                     match exactly n path operands
-%*                       match zero or more path operands
-%+                       match one or more path operands
+{<operand> ...}[:mode]	  perform file check on ...
+{<operand> <string> ... } assume/silently inject/or handle as recursion, see below
+[ <option-pattern> ... ]  allow options at this position
+[ ... { <option> ... } ]  allow options and ensure these options in the group
+<arg-pattern>[:<mode>]    match one argument
+§<n>[:<mode>]             match exactly n ordinary arguments
+§*[:<mode>]               match zero or more ordinary arguments
+§+[:<mode>]               match one or more ordinary arguments
+%<n>[:<mode>]             match exactly n path operands
+%*[:<mode>]               match zero or more path operands
+%+[:<mode>]               match one or more path operands
 ```
 
-An option group accepts zero or more listed options, in any order, at
-that position in the rule. An option that requires a value can be followed by
+When an option specifies something after the option `...`, mode can be specifified
+for that pattern.
+
+A brace group may start with any nonempty combination of the modifiers `E`, `A`,
+and `R[<d>]`, in any order. Each modifier may appear at most once, and
+combined modifiers apply all their behaviors.
+
+A trigger counts only when it matches as part of a fully matched rule, whether
+it matches the command, a subcommand or argument, or an option. Short-option
+clusters containing a marked option also trigger checking.
+For an always-recursive command, put its pattern in the group.
+
+For example, `{R find} %*` marks `find` as always recursive, and
+`grep [{R -R -r}] §1 %*` marks recursive grep options.
+
+A bare `{R}` is not a declaration.
+
+- `E` ensures/injects the patterns inside the group.
+- `A` assumes the command uses them. In particular, `{A --}` declares an
+  assumed option terminator; it is not injected, and path slots after it may
+  consume arguments beginning with `-`.
+- `R[<d>]` marks them as recursion/traversal indicators.
+
+`<d>` is the maximum traversal depth below the matched root: depth 0 checks
+the root itself; depth 1 includes the root and its immediate entries;
+depth 2 also includes entries one level below those, and so forth.
+Bare `R` means unlimited depth.
+
+An option that requires a value can be followed by
 a non-option argument pattern; the option and its value are matched and
 consumed together wherever the pair occurs in the group. For example:
 
@@ -100,6 +128,41 @@ once if omitted.
 Prefix an ordinary optional entry with `!` to deny matching options in that
 group. A denied option rejects the rule when supplied.
 
+The <mode> enables file-permission checking for the argument.
+For file expansion the check is done on the expanded list.
+- `:s` means strict mode, if any of the expanded arguments is denied the whole
+  command is denied.
+- `:f` means filter mode, if any of the expanded arguments is denied
+  that specific argument is removed, but the rest applies. If something is
+  filtered out, it requires at least one argument to be approved or else the
+  command is denied.
+- `:<n>` means filter mode, as above, but the `<n>` specifies the minimum number
+  of approved arguments if something is filtered out.
+
+If no `<mode>` is specified, no file permission check is done.
+
+Example:
+
+```text
+grep [-i -x {-E}] §1 %*:f:define util-grep
+grep [-R -i -x {-E}] §1 %*:f:define util-grep
+```
+
+Grep ensure -E option and check files in filter mode and requires at least one file
+if filtered.
+
+Example:
+
+```text
+jq [-f §1:s] §1 %*:s:define util-grep
+```
+
+Jq can have an optional file argument, checked in strict mode without file expansion
+and specify file operands checked in strict mode.
+
+`%0` defaults to `.` which means that `%0:f` means filter `.` and in combination with
+recursive check it will scan all paths.
+
 ### Short-option clusters and injected options
 
 Within an option group, a short-option cluster such as `-Ei` is checked as one
@@ -127,9 +190,9 @@ A standalone injection is different:
 grep {-E} [-i] §1 %*:define util-grep
 ```
 
-MAIA unconditionally inserts `-E` at the brace position; this does not add
-`-E` to the later group's allow-list. Therefore a caller-supplied `-Ei` is
-rejected by `[-i]`, which allows `-i` but not `-E`. Standalone injection does
+In this case `-E` is inserted unconditionally at the brace position; this does
+not add `-E` to the later group's allow-list. Therefore a caller-supplied `-Ei`
+is rejected by `[-i]`, which allows `-i` but not `-E`. Standalone injection does
 not inspect caller arguments, so if a caller-supplied copy is accepted by some
 other rule element, the injected copy remains too and duplicates are possible.
 
@@ -147,8 +210,10 @@ expression matched against the whole argument. Prefix an option pattern with
 at that point in the rule. An ordinary argument is one that does not begin
 with `-` (except the lone argument `-`). After a matched `--` option terminator,
 arguments beginning with `-` are accepted as operands too. `§<n>` counts
-arguments; it does not match their contents or serve as an option-value
-pattern.
+arguments and does not match their contents. Inside an option group,
+`§1[:<mode>]` may be used as an option-value pattern; it matches one ordinary
+argument and, when a mode is specified, checks that argument literally without
+path expansion.
 
 A glob such as `*` is a pattern for one argv element. For example, `cmd -d *`
 matches `cmd -d xx`, just as `cmd -d §1` does. They differ when the value
@@ -159,10 +224,14 @@ value may be dash-prefixed or should be constrained by content. Inside an
 option group, write the option and its value pattern together, such as
 `[-d *]`; the matcher treats them as a pair.
 
-Variable-count slots (`§*`, `§+`, `%*`, `%+`) must be the final rule element;
-they consume the remaining arguments. Path slots (`%<n>`, `%*`, `%+`) must also
-be final. `%<n>` matches exactly `n` path operands, for example `%1` for one
-path; `%` slots mark arguments for MAIA path validation and glob expansion.
+`§*` and `§+` must be the final rule element and consume the remaining
+ordinary arguments. `%<n>` matches exactly `n` path operands, for example `%1`
+for one path. `%*` and `%+` consume consecutive path operands until the next
+argument beginning with `-` (except the lone argument `-`), then matching
+continues with the next rule element. If `--` has already been matched, or
+`{A --}` declares an assumed terminator, `%*` and `%+` consume all remaining
+arguments, including those beginning with `-`. `%` slots mark arguments for
+MAIA path validation and glob expansion.
 Other arguments, including patterns and scripts, are not expanded as paths.
 Quoting or escaping glob metacharacters makes a path literal.
 MAIA rejects absolute paths and `..` components. This lexical check does not

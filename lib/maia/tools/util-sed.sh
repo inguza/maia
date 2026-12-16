@@ -9,7 +9,11 @@
 
 set -eo pipefail
 
+. "$MAIA_CORE_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
+load_settings session
+
 declare -A param
 parseparam
 
@@ -33,7 +37,11 @@ for argument in "${arguments[@]}"; do
 done
 
 declare -a paths=()
-parsepathspecs filespecs
+if [[ "${TOOL_NAME:-}" == util-sed-inline ]]; then
+    parse_file_pathspecs paths strict "${param[filespecs]}"
+else
+    parse_file_pathspecs paths filter "${param[filespecs]}"
+fi
 script="$(printf '%b' "${param[script]}")"
 
 # Disable glob expansion

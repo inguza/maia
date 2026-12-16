@@ -1,6 +1,5 @@
 ----------------- Tool output manual start ------------------------------------
-[NOTICE] Command execution was not approved.
+[NOTICE] The requested command requires user approval. It has not been run.
 Change ID: <dateandtime>-956dcd46-1
-
-The requested command is now represented by this pending change id.
+The user must review and approve or skip this command before it can be run.
 ----------------- Tool output manual end --------------------------------------

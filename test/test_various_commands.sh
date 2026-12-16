@@ -75,11 +75,7 @@ run_approve_cmd "approve_list_all_no_write" list
 # Does not work since it changes every single time
 #run_command_cmd "date" date
 run_command_cmd "date_s" date +somestring
-# ls
-run_command_cmd "ls" ls
 # will give new date every day
-#run_command_cmd "ls-l" ls '-l'
-run_command_cmd "ls-s" ls '*'
 
 echo "aaaa" > "$XMAIA_HOME/file-to-see.txt"
 echo "aaab" >> "$XMAIA_HOME/file-to-see.txt"

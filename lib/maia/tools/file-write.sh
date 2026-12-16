@@ -13,13 +13,17 @@ set -eo pipefail
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
+load_settings session
+
 declare -A param
 parseparam
 
 declare -A allowed
 
 path="$(printf '%b' "${param[path]}")"
-validate_path "$path"
+declare -a checked_paths=()
+expand_file_pathspecs checked_paths strict --maximum 1 "$path"
+path="${checked_paths[0]}"
 
 session_name="$(resolve_session_name)"
 ws_path="$(resolve_workspace_path)"
@@ -31,6 +35,13 @@ ws_changes="${ws_path}/changes/${session_name}"
 approval_action=change
 if [[ ! -e "$path" ]]; then
     approval_action=create
+fi
+policy="$(approval_file_decision "$approval_action" "$path")"
+if [[ "$policy" == deny ]]; then
+    printf '[NOTICE] The requested file change is denied.\n'
+    exit 0
+fi
+if [[ "$approval_action" == create ]]; then
     # Preserve file-write's existing behavior of creating parent directories.
     mkdir -p "$(dirname -- "$path")"
 fi
@@ -64,7 +75,7 @@ if [[ -e "$pfile" && ! -s "$pfile" ]] ; then
     printf '[NOTICE] The requested content from %s already matches %s. No change was created.\n' "$contentstr" "$path"
 else
     write_meta "$ws_changes" "$baseid" "$index" "$path"
-    if approval_is_allowed "$approval_action" "$path"; then
+    if [[ "$policy" == allow ]]; then
         if ! "$MAIA_BIN" change apply "$id" >/dev/null 2>&1; then
             printf '[ERROR] The requested file change could not be applied. Check the file state before retrying.\nChange ID: %s\n' "$id" >&2
             exit 1

@@ -72,8 +72,8 @@ function approval_api_validate_rule(string $rule, string $type = 'file'): string
             approval_api_error(400, 'Enter a file rule in path-pattern:action form.');
         }
         $action = substr($activeRule, strrpos($activeRule, ':') + 1);
-        if (!in_array($action, ['append', 'create', 'change', 'delete', 'write'], true)) {
-            approval_api_error(400, "Unknown file approval action '$action'. Valid actions: append, create, change, delete, write.");
+        if (!in_array($action, ['append', 'create', 'change', 'delete', 'write', 'propose', 'deny', 'readonly'], true)) {
+            approval_api_error(400, "Unknown file approval action '$action'. Valid actions: append, create, change, delete, write, propose, deny, readonly.");
         }
     }
     return $rule;
