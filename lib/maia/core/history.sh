@@ -1563,8 +1563,13 @@ handle_history_command() {
 
 	summarize|compact)
 	    shift
-	    history_parse_selection_args "$@"
-	    local -a selectors=("${history_selectors[@]}") compact_selectors=()
+	    local -a selectors=() compact_selectors=()
+	    if [[ $# -eq 0 ]]; then
+	        selectors=(non-hidden retained)
+	    else
+	        history_parse_selection_args "$@"
+	        selectors=("${history_selectors[@]}")
+	    fi
 	    local selection_expression selected_positions selected_count compact_indexes index
 	    selection_expression="$(history_selection_expression "$history_file" "${selectors[@]}")"
 	    selected_positions="$(jq "$selection_expression" "$history_file")" || return 1

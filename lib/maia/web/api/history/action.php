@@ -101,11 +101,81 @@ if ($body !== '') {
     fwrite($pipes[0], $body);
 }
 fclose($pipes[0]);
-$output = (string) stream_get_contents($pipes[1]);
-fclose($pipes[1]);
-$error = (string) stream_get_contents($pipes[2]);
-fclose($pipes[2]);
+if ($action === 'compact') {
+    set_time_limit(0);
+    ignore_user_abort(true);
+}
+
+stream_set_blocking($pipes[1], false);
+stream_set_blocking($pipes[2], false);
+$stdoutOpen = true;
+$stderrOpen = true;
+$output = '';
+$error = '';
+while ($stdoutOpen || $stderrOpen) {
+    $read = [];
+    if ($stdoutOpen) {
+        $read[] = $pipes[1];
+    }
+    if ($stderrOpen) {
+        $read[] = $pipes[2];
+    }
+    $write = null;
+    $except = null;
+    $ready = stream_select($read, $write, $except, 1);
+    if ($ready === false) {
+        break;
+    }
+    if ($ready === 0) {
+        continue;
+    }
+    foreach ($read as $stream) {
+        $chunk = fread($stream, 8192);
+        if ($chunk === false || $chunk === '') {
+            if (feof($stream)) {
+                if ($stream === $pipes[1]) {
+                    $stdoutOpen = false;
+                    fclose($pipes[1]);
+                } else {
+                    $stderrOpen = false;
+                    fclose($pipes[2]);
+                }
+            }
+            continue;
+        }
+        if ($stream === $pipes[1]) {
+            $output .= $chunk;
+        } else {
+            $error .= $chunk;
+        }
+    }
+}
+if ($stdoutOpen) {
+    fclose($pipes[1]);
+}
+if ($stderrOpen) {
+    fclose($pipes[2]);
+}
 $status = proc_close($process);
+
+if ($action === 'compact') {
+    $combinedOutput = $output;
+    if ($error !== '') {
+        if ($combinedOutput !== '' && !str_ends_with($combinedOutput, "\n")) {
+            $combinedOutput .= "\n";
+        }
+        $combinedOutput .= $error;
+    }
+    if ($status !== 0) {
+        history_action_error(502, trim($combinedOutput) ?: 'History compaction failed.');
+    }
+    echo json_encode([
+        'ok' => true,
+        'output' => $combinedOutput,
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+    exit;
+}
+
 if ($status !== 0) {
     history_action_error(502, trim($error) ?: trim($output) ?: 'Unable to update history.');
 }
