@@ -1,5 +1,5 @@
 <MAIA_HOME>:
-   x2.txt
-   y3.txt|cat|grep "y3"
    y1.txt
+   y3.txt|cat|grep "y3"
    x1.txt
+   x2.txt

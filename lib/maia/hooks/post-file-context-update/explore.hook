@@ -1,3 +1,26 @@
 #!/usr/bin/env bash
-# Automatically keep a bounded workspace exploration index up to date.
-"$MAIA_BIN" file explore --auto >/dev/null 2>&1
+# Update the bounded exploration index according to fileset effects.
+# The first argument is the event name; remaining arguments are effects.
+shift
+
+has_add=false
+has_remove=false
+for effect in "$@"; do
+    case "$effect" in
+        add) has_add=true ;;
+        remove) has_remove=true ;;
+        # Extending a file, or enabling/disabling a fileset entry, does not
+        # require exploration. Other effects are intentionally ignored.
+        extend|enable|disable) ;;
+    esac
+done
+
+if [[ "$has_add" == true ]]; then
+    # A full update also prunes missing index records, so a mixed add/remove
+    # batch needs only one exploration pass.
+    "$MAIA_BIN" file explore --auto >/dev/null 2>&1
+elif [[ "$has_remove" == true ]]; then
+    # Removing an entry does not mean its file was deleted. Only prune index
+    # records whose filesystem paths are now missing; do not discover anything.
+    "$MAIA_BIN" file explore --missing-only >/dev/null 2>&1
+fi

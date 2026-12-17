@@ -42,6 +42,12 @@ COMMANDS
   explore --auto
     Refresh the bounded exploration index after file-context updates.
 
+  explore --missing-only
+    Remove missing filesystem entries from the exploration index without scanning.
+
+  event <effect> [...]
+    Trigger file-context update hooks for effects: add, extend, enable, disable, remove.
+
   explore [--max-new N] [--max-depth N] [--max-budget N] <paths...>
     Explore the specified workspace-relative paths.
     Defaults: --max-new 20, --max-depth 1, --max-budget 1000.
@@ -63,6 +69,9 @@ OPTIONS
 
   --all
     Operate on every .fileset under the session's workspace directory.
+
+  --no-hooks
+    Do not run update hooks. Print each actual update effect to stdout instead.
 
   --filesets fs1[,fs2]
     Comma-separated override of which workspace filesets to use.
@@ -244,6 +253,249 @@ clear_selected_filesets() {
     done
 }
 
+# Capture entry counts so effects reflect actual fileset changes, not requested
+# operations. The fileset path is part of the key because several filesets may
+# contain the same entry.
+fileset_capture_state() {
+    local state_name="$1"
+    local -n state="$state_name"
+    local fs line key
+    state=()
+    for fs in "${FILESET_FILES[@]}"; do
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            key="${fs}"$'\n'"${line}"
+            state["$key"]=$(( ${state["$key"]:-0} + 1 ))
+        done < "$fs"
+    done
+}
+
+fileset_effect_identity() {
+    local value="$1"
+    local filepart="${value%%|*}"
+    if [[ "$filepart" == *:* ]]; then
+        local selector="${filepart#*:}"
+        if parse_file_line_range "$selector"; then
+            filepart="${filepart%%:*}"
+        fi
+    fi
+    printf '%s' "$filepart"
+}
+
+# Add an exact entry in the requested enabled/disabled state, converting an
+# opposite-state counterpart in place and removing duplicate counterparts.
+# Return 0 when the entry was already present (possibly changed); return 1
+# when normal file-entry addition should proceed.
+fileset_set_entry_state() {
+    local entry="$1" fs="$2" disabled=false value line tmp
+    if line_is_disabled "$entry"; then
+        disabled=true
+        value="$(line_entry_value "$entry")"
+    else
+        value="$entry"
+    fi
+    value="$(normalize_file_line_spec "$value")"
+    local desired="$value"
+    if [[ "$disabled" == true ]]; then
+        desired="! $value"
+    fi
+
+    tmp="$(mktemp)" || return 2
+    local matched=false kept=false changed=false
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="$(strip_cr "$line")"
+        if [[ "$(line_entry_value "$line")" == "$value" ]]; then
+            matched=true
+            if [[ "$kept" == false ]]; then
+                printf '%s\n' "$desired" >> "$tmp" || { rm -f -- "$tmp"; return 2; }
+                kept=true
+                if [[ "$line" != "$desired" ]]; then
+                    changed=true
+                fi
+            else
+                changed=true
+            fi
+        else
+            printf '%s\n' "$line" >> "$tmp" || { rm -f -- "$tmp"; return 2; }
+        fi
+    done < "$fs"
+
+    if [[ "$matched" == false ]]; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if [[ "$changed" == true ]]; then
+        chmod --reference="$fs" "$tmp" || { rm -f -- "$tmp"; return 2; }
+        mv -f -- "$tmp" "$fs" || { rm -f -- "$tmp"; return 2; }
+    else
+        rm -f -- "$tmp"
+    fi
+    return 0
+}
+
+fileset_collect_effects() {
+    local before_name="$1"
+    local replace_mode="${2:-false}"
+    local -n before="$before_name"
+    local -A after=() added=() removed=() old_identities=()
+    local key fs line old_count new_count delta add_key add_fs add_line value identity
+    fileset_capture_state after
+
+    for key in "${!before[@]}"; do
+        fs="${key%%$'\n'*}"
+        line="${key#*$'\n'}"
+        line="$(strip_cr "$line")"
+        if [[ -z "$line" ]] || line_is_comment "$line"; then
+            continue
+        fi
+        old_count="${before[$key]}"
+        new_count="${after[$key]:-0}"
+        if (( old_count > new_count )); then
+            removed["$key"]=$((old_count - new_count))
+        fi
+        if ! line_is_disabled "$line"; then
+            value="$(line_entry_value "$line")"
+            identity="$(fileset_effect_identity "$value")"
+            old_identities["${fs}"$'\n'"${identity}"]=1
+        fi
+    done
+    for key in "${!after[@]}"; do
+        fs="${key%%$'\n'*}"
+        line="${key#*$'\n'}"
+        line="$(strip_cr "$line")"
+        if [[ -z "$line" ]] || line_is_comment "$line"; then
+            continue
+        fi
+        old_count="${before[$key]:-0}"
+        new_count="${after[$key]}"
+        if (( new_count > old_count )); then
+            added["$key"]=$((new_count - old_count))
+        fi
+    done
+
+    local effect_add=false effect_extend=false effect_enable=false effect_disable=false effect_remove=false
+    # A disabled/enabled counterpart changed in the same update is an
+    # enable/disable, rather than a remove followed by an add.
+    for key in "${!removed[@]}"; do
+        fs="${key%%$'\n'*}"
+        line="${key#*$'\n'}"
+        value="$(line_entry_value "$line")"
+        for add_key in "${!added[@]}"; do
+            add_fs="${add_key%%$'\n'*}"
+            [[ "$add_fs" == "$fs" ]] || continue
+            add_line="${add_key#*$'\n'}"
+            [[ "$(line_entry_value "$add_line")" == "$value" ]] || continue
+            if line_is_disabled "$line" && ! line_is_disabled "$add_line"; then
+                effect_enable=true
+            elif ! line_is_disabled "$line" && line_is_disabled "$add_line"; then
+                effect_disable=true
+            else
+                continue
+            fi
+            if (( ${removed[$key]} > 1 )); then
+                removed["$key"]=$(( ${removed[$key]} - 1 ))
+            else
+                unset 'removed[$key]'
+            fi
+            if (( ${added[$add_key]} > 1 )); then
+                added["$add_key"]=$(( ${added[$add_key]} - 1 ))
+            else
+                unset 'added[$add_key]'
+            fi
+            break
+        done
+    done
+
+    # New enabled entries for an already represented file extend its context.
+    # Whole-file additions that replace ranges are extensions too. A replace
+    # command deliberately reports its underlying remove/add effects instead.
+    for key in "${!added[@]}"; do
+        fs="${key%%$'\n'*}"
+        line="${key#*$'\n'}"
+        if line_is_disabled "$line"; then
+            effect_disable=true
+            continue
+        fi
+        if [[ "$replace_mode" == true ]]; then
+            effect_add=true
+            continue
+        fi
+        value="$(line_entry_value "$line")"
+        identity="$(fileset_effect_identity "$value")"
+        if [[ -v old_identities["${fs}"$'\n'"${identity}"] ]]; then
+            effect_extend=true
+        else
+            effect_add=true
+        fi
+    done
+    for key in "${!removed[@]}"; do
+        fs="${key%%$'\n'*}"
+        line="${key#*$'\n'}"
+        if [[ "$replace_mode" == true ]]; then
+            effect_remove=true
+            continue
+        fi
+        value="$(line_entry_value "$line")"
+        local counterpart_found=false after_key after_fs after_line
+        for after_key in "${!after[@]}"; do
+            after_fs="${after_key%%$'\n'*}"
+            [[ "$after_fs" == "$fs" ]] || continue
+            after_line="${after_key#*$'\n'}"
+            [[ "$(line_entry_value "$after_line")" == "$value" ]] || continue
+            if line_is_disabled "$line" && ! line_is_disabled "$after_line"; then
+                effect_enable=true
+                counterpart_found=true
+                break
+            elif ! line_is_disabled "$line" && line_is_disabled "$after_line"; then
+                effect_disable=true
+                counterpart_found=true
+                break
+            fi
+        done
+        if [[ "$counterpart_found" == true ]]; then
+            continue
+        fi
+        # An old range/filter absorbed by a newly added selection is an
+        # extension, not a separate removal.
+        value="$(line_entry_value "$line")"
+        identity="$(fileset_effect_identity "$value")"
+        local absorbed=false
+        for add_key in "${!added[@]}"; do
+            add_fs="${add_key%%$'\n'*}"
+            [[ "$add_fs" == "$fs" ]] || continue
+            add_line="${add_key#*$'\n'}"
+            line_is_disabled "$add_line" && continue
+            if [[ "$(fileset_effect_identity "$(line_entry_value "$add_line")")" == "$identity" ]]; then
+                absorbed=true
+                break
+            fi
+        done
+        if [[ "$absorbed" == false ]]; then
+            effect_remove=true
+        fi
+    done
+
+    FILE_EFFECTS=()
+    [[ "$effect_add" == true ]] && FILE_EFFECTS+=(add)
+    [[ "$effect_extend" == true ]] && FILE_EFFECTS+=(extend)
+    [[ "$effect_enable" == true ]] && FILE_EFFECTS+=(enable)
+    [[ "$effect_disable" == true ]] && FILE_EFFECTS+=(disable)
+    [[ "$effect_remove" == true ]] && FILE_EFFECTS+=(remove)
+}
+
+fileset_finish_update() {
+    local before_name="$1"
+    local replace_mode="${2:-false}"
+    fileset_collect_effects "$before_name" "$replace_mode"
+    if [[ "${no_hooks:-false}" == true ]]; then
+        if ((${#FILE_EFFECTS[@]} > 0)); then
+            printf '%s\n' "${FILE_EFFECTS[@]}"
+        fi
+    elif ((${#FILE_EFFECTS[@]} > 0)); then
+        trigger_event "post-file-context-update" "${FILE_EFFECTS[@]}"
+    fi
+}
+
 handle_file_command() {
     # help flags
     [[ "$1" =~ ^-h|--help$ ]] && file_usage
@@ -273,12 +525,17 @@ handle_file_command() {
 
     # Parse global flags: --all and --filesets
     local all_flag=false
+    local no_hooks=false
     local override_fs_csv=""
     local raw=false
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --all)
                 all_flag=true
+                shift
+                ;;
+            --no-hooks)
+                no_hooks=true
                 shift
                 ;;
             --filesets)
@@ -296,6 +553,21 @@ handle_file_command() {
         esac
     done
 
+    local cmd="$1"
+    if [[ "$cmd" == "event" ]]; then
+        shift
+        [[ $# -gt 0 ]] || die "The file event command requires one or more effects."
+        local effect
+        for effect in "$@"; do
+            case "$effect" in
+                add|extend|enable|disable|remove) ;;
+                *) die "Unknown file update effect '$effect'." ;;
+            esac
+        done
+        trigger_event "post-file-context-update" "$@"
+        return 0
+    fi
+
     # Determine which filesets to operate on
     local -a active_fs=()
     if [[ -n "$override_fs_csv" ]]; then
@@ -307,6 +579,7 @@ handle_file_command() {
     else
         active_fs=("${session_fs[@]}")
     fi
+
     # Validate chosen filesets exist on disk
     local ws_dir=$(resolve_workspace_path "$session_ws")
     for fs in "${active_fs[@]}"; do
@@ -318,9 +591,7 @@ handle_file_command() {
     for fs in "${active_fs[@]}"; do
         FILESET_FILES+=( "$ws_dir/${fs}.fileset" )
     done
-    [[ ${#FILESET_FILES[@]} -gt 0 ]] || die "No filesets found to operate on."
-
-    local cmd="$1"
+    [[ ${#FILESET_FILES[@]} -gt 0 || "$cmd" == "explore" ]] || die "No filesets found to operate on."
 
     case "$cmd" in
         list|ls)
@@ -340,34 +611,43 @@ handle_file_command() {
             if [[ ! -d "$workspace_root" ]]; then
                 die "Workspace root '$workspace_root' does not exist."
             fi
-            # Gather all unique files from filesets
+            # Gather unique files in fileset order. Associative-array iteration
+            # does not preserve the order in which entries were read.
+            local -a files=()
             declare -A seen=()
             for fs in "${FILESET_FILES[@]}"; do
                 while IFS= read -r line || [[ -n "$line" ]]; do
 		    line="$(strip_cr "$line")"
                     [[ -z "$line" ]] && continue
-                    seen["$line"]=1
+                    if [[ ! -v seen["$line"] ]]; then
+                        seen["$line"]=1
+                        files+=("$line")
+                    fi
                 done < "$fs"
             done
 	    if [[ "$raw" == false ]] ; then
 		echo "$workspace_root:"
-		if ((${#seen[@]})); then
-                    printf '   %s\n' "${!seen[@]}"
+		if ((${#files[@]})); then
+                    printf '   %s\n' "${files[@]}"
 		fi
 	    else
-		if ((${#seen[@]})); then
-                    printf '%s\n' "${!seen[@]}"
+		if ((${#files[@]})); then
+                    printf '%s\n' "${files[@]}"
 		fi
 	    fi
             ;;
         explore)
             shift
-            local auto=false max_new=20 max_depth=1 max_budget=1000
+            local auto=false missing_only=false max_new=20 max_depth=1 max_budget=1000
             local -a explore_paths=()
             while [[ $# -gt 0 ]]; do
                 case "$1" in
                     --auto)
                         auto=true
+                        shift
+                        ;;
+                    --missing-only)
+                        missing_only=true
                         shift
                         ;;
                     --max-new)
@@ -404,7 +684,7 @@ handle_file_command() {
             local explore_lock="$index_file.lock"
             . "$MAIA_CORE_LIB_DIR/explore-common.sh"
             if [[ -z "$session_ws" ]]; then
-                if [[ "$auto" == true ]]; then
+                if [[ "$auto" == true || "$missing_only" == true ]]; then
                     return 0
                 elif ((${#explore_paths[@]} == 0)); then
 		    if [[ -f "$view_file" ]] ; then
@@ -421,6 +701,21 @@ handle_file_command() {
             local -a seeds=()
             local -A seen_seeds=()
             explore_clear_visit_cache
+
+            if [[ "$missing_only" == true ]]; then
+                [[ "$auto" == false && ${#explore_paths[@]} -eq 0 ]] || die "--missing-only does not accept --auto or explicit paths."
+                acquire_lock "$explore_lock" "Waiting for exploration index lock..."
+                if ! explore_path "$index_file" "$workspace_root" 0 0 0; then
+                    release_lock "$explore_lock"
+                    die "Unable to prune missing exploration index entries."
+                fi
+                if ! explore_generate_view "$index_file" "$view_file"; then
+                    release_lock "$explore_lock"
+                    die "Unable to generate the exploration view."
+                fi
+                release_lock "$explore_lock"
+                return 0
+            fi
 
             if [[ "$auto" == true ]]; then
                 [[ ${#explore_paths[@]} -eq 0 ]] || die "--auto does not accept explicit paths."
@@ -492,6 +787,10 @@ handle_file_command() {
                 die "Workspace root '$workspace_root' does not exist."
             fi
             # Gather all unique files from filesets
+            declare -A fileset_before=()
+            if [[ "$cmd" == "clean" ]]; then
+                fileset_capture_state fileset_before
+            fi
 	    local extra=""
 	    if [[ "$cmd" == "clean" ]] ; then
 		extra=", removing"
@@ -536,9 +835,11 @@ handle_file_command() {
 		    for line in "${tokeep[@]}" ; do
 			printf '%s\n' "$line" >> "$fs"
 		    done
-		    trigger_event "post-file-context-update"
 		fi
             done
+            if [[ "$cmd" == "clean" ]]; then
+                fileset_finish_update fileset_before
+            fi
 	    ;;
 
 	content)
@@ -549,8 +850,10 @@ handle_file_command() {
         clear)
             shift
             [[ $# -eq 0 ]] || die "The file clear command does not accept paths."
+            declare -A fileset_before=()
+            fileset_capture_state fileset_before
             clear_selected_filesets
-            trigger_event "post-file-context-update"
+            fileset_finish_update fileset_before
             ;;
 
         add|remember|replace)
@@ -568,6 +871,8 @@ handle_file_command() {
 		services["$name"]="$endpoint"
 	    done
             local -a expanded_entries=() checked_paths=()
+            declare -A fileset_before=()
+            fileset_capture_state fileset_before
             local input_path input_file_part input_actual_file input_remainder input_filter_part input_abs input_name input_endpoint expanded_path
             for input_path in "$@"; do
                 if line_is_disabled "$input_path"; then
@@ -682,17 +987,25 @@ handle_file_command() {
 			info "Read only fileset $fs, skipping update."
 			continue
 		    fi
+                    if fileset_set_entry_state "$rel_path" "$fs"; then
+                        continue
+                    else
+                        local toggle_status=$?
+                        [[ "$toggle_status" -eq 1 ]] || die "Unable to update fileset '$fs'."
+                    fi
 		    add_file_to_fileset_file "$rel_path" "$fs"
                 done
             done
-	    trigger_event "post-file-context-update"
+            fileset_finish_update fileset_before "$replace_files"
             ;;
 
         delete|forget|remove|rm)
             shift
             local workspace_root=$(resolve_workspace_root "$session_ws")
+            declare -A fileset_before=()
+            fileset_capture_state fileset_before
             forget_entries "$workspace_root" "$@"
-	    trigger_event "post-file-context-update"
+            fileset_finish_update fileset_before
             ;;
 
 	cache-clear|clear-cache)

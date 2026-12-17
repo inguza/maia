@@ -28,7 +28,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'POST') !== 'POST') {
 }
 
 $process = proc_open(
-    [maia_binary(), 'file', 'clear'],
+    [maia_binary(), 'file', '--no-hooks', 'clear'],
     [
         0 => ['pipe', 'r'],
         1 => ['pipe', 'w'],
@@ -54,7 +54,10 @@ if ($status !== 0) {
     files_clear_error(502, trim($error) ?: trim($output) ?: 'Unable to clear known files.');
 }
 
+$effects = array_values(array_unique(array_filter(array_map('trim', preg_split('/\\R/', $output) ?: []),
+    static fn (string $effect): bool => in_array($effect, ['add', 'extend', 'enable', 'disable', 'remove'], true))));
 echo json_encode([
     'ok' => true,
-    'message' => trim($output) ?: 'File list cleared.',
+    'effects' => $effects,
+    'message' => 'File list cleared.',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";

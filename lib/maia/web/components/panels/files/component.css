@@ -19,7 +19,9 @@
 .known-files-status.error { color: #b91c1c; }
 .known-files-list { list-style: none; margin: 0; padding: 0; }
 .known-files-list li { align-items: center; display: flex; gap: .5rem; min-width: 0; padding: .35rem .45rem; }
+.known-files-list li[hidden] { display: none; }
 .known-files-list li:nth-child(even) { background: color-mix(in srgb, CanvasText 3%, Canvas); }
+.known-files-list li.is-pending { opacity: .55; }
 .known-files-list li .known-files-selector { flex: 0 0 auto; height: 1rem; margin: 0 .1rem 0 0; width: 1rem; }
 .known-files-list li .known-files-path { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .known-files-list li.is-inactive .known-files-path { color: GrayText; }
