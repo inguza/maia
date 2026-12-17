@@ -121,8 +121,15 @@ forget_entries() {
     local ws_root="$1"
     shift
     local patterns=("$@")
-    # For file matching
+    # Treat recursive-glob spelling as an ordinary wildcard for forget. Add
+    # intentionally does not do this: paths passed to add are shell-expanded.
     local i
+    for i in "${!patterns[@]}"; do
+        while [[ "${patterns[i]}" == *'**'* ]]; do
+            patterns[i]="${patterns[i]//\*\*/*}"
+        done
+    done
+    # For file matching
     for i in "${!patterns[@]}"; do
 	if line_is_comment "${patterns[i]}"; then
 	    continue
