@@ -21,8 +21,10 @@ final class KnownFilesPanel implements Component
     {
         return [
             new Stylesheet('components/common.css'),
+            new Stylesheet('components/action-menu/component.css'),
             new Stylesheet('components/panels/files/component.css'),
             new Script('core/api.js'),
+            new Script('components/action-menu/component.js'),
             new Script('core/ui.js'),
             new Script('components/panels/mutation-queue.js'),
             new Script('components/panels/files/component.js'),

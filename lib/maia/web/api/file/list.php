@@ -79,6 +79,21 @@ foreach (preg_split('/\R/', $output) as $line) {
 
 $files = array_values(array_unique($files));
 $workspaceRoot = maia_history_workspace_root();
+$workspaceBrowserRoot = null;
+$environment = maia_environment();
+$workspaceName = trim((string) ($environment['MAIA_WORKSPACE'] ?? ''));
+if ($workspaceName === '') {
+    $sessionName = maia_selected_session();
+    $workspaceName = $sessionName === null ? '' : (maia_session_workspace($sessionName) ?: '');
+}
+if ($workspaceName !== '') {
+    try {
+        require_once dirname(__DIR__, 2) . '/core/workspace_root.php';
+        $workspaceBrowserRoot = \Maia\Web\Core\WorkspaceRoot::resolve($workspaceName);
+    } catch (Throwable $error) {
+        $workspaceBrowserRoot = null;
+    }
+}
 $entries = [];
 foreach ($files as $file) {
     $comment = preg_match('/^\s*#/', $file) === 1;
@@ -95,7 +110,10 @@ foreach ($files as $file) {
         continue;
     }
     $filePart = explode('|', $path, 2)[0];
-    $actualFile = explode(':', $filePart, 2)[0];
+    $actualFile = $filePart;
+    if (preg_match('/^(.*):(?:[0-9]+|[0-9]+-[0-9]*|-[0-9]+)$/', $filePart, $lineMatch) === 1) {
+        $actualFile = $lineMatch[1];
+    }
     $candidate = $actualFile;
     if ($workspaceRoot !== null && $candidate !== '' && $candidate[0] !== '/' &&
         !preg_match('/^[A-Za-z]:[\\\\\\/]/', $candidate)) {
@@ -103,13 +121,20 @@ foreach ($files as $file) {
     }
     $resolved = $candidate !== '' ? realpath($candidate) : false;
     $size = $resolved !== false && is_file($resolved) ? @filesize($resolved) : false;
-    $entries[] = [
+    $entry = [
         'path' => $path,
         'sourceLine' => $file,
         'comment' => false,
         'disabled' => $disabled,
         'sizeBytes' => $size === false ? null : $size,
     ];
+    if ($workspaceBrowserRoot !== null) {
+        $url = $workspaceBrowserRoot->urlFor($actualFile);
+        if ($url !== null) {
+            $entry['url'] = $url;
+        }
+    }
+    $entries[] = $entry;
 }
 
 echo json_encode([

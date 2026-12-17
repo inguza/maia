@@ -30,3 +30,21 @@
 .known-files-list li .known-files-size { color: #6b7280; flex: 0 0 auto; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .known-files-list li button { flex: 0 0 auto; margin: 0; padding: .2rem .45rem; }
 .known-files-panel.is-file-drop-target { background: color-mix(in srgb, #2563eb 8%, Canvas); outline: 2px dashed #2563eb; outline-offset: .25rem; }
+
+.known-files-panel { container-type: inline-size; }
+.known-files-list li .known-files-open-link {
+    color: inherit; flex: 0 0 auto; font-size: .9em; line-height: 1; opacity: .75;
+    text-decoration: none;
+}
+.known-files-list li .known-files-open-link:hover,
+.known-files-list li .known-files-open-link:focus-visible { opacity: 1; text-decoration: underline; }
+.known-files-row-actions { align-items: center; display: flex; flex: 0 0 auto; gap: .25rem; }
+.known-files-overflow-menu { display: none; flex: 0 0 auto; }
+.known-files-overflow-trigger { color: inherit; }
+.known-files-list li.is-editing .known-files-row-actions { display: flex; }
+.known-files-list li.is-editing .known-files-overflow-menu { display: none; }
+@container (max-width: 42rem) {
+    .known-files-list li:not(.is-editing) .known-files-row-actions { display: none; }
+    .known-files-list li:not(.is-editing) .known-files-overflow-menu { display: inline-flex; }
+    .known-files-list li .known-files-size { font-size: .85em; }
+}
