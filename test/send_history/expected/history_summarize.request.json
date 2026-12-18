@@ -91,7 +91,7 @@
     },
     {
       "role": "user",
-      "content": "Summarize the whole conversation."
+      "content": "Create an updated cumulative summary of the conversation. It may already contain a summary of earlier history; use that as the starting point, then incorporate the later messages. Preserve important facts, decisions, preferences, constraints, and unresolved questions. Return only the updated summary."
     }
   ]
 }

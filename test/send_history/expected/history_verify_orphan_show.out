@@ -18,11 +18,11 @@
 (hidden: [17] assistant#8 <dateandtime>-236a2e03)
 (hidden: [18] user#9 <dateandtime>-2073940a)
 (hidden: [19] assistant#9 <dateandtime>-575de22c)
-(hidden: [20] user#10 <dateandtime>-e38488d5)
+(hidden: [20] user#10 <dateandtime>-29599058)
 (hidden: [21] assistant#10 <dateandtime>-b45961cc)
-[22] user#11 <dateandtime>-e38488d5
+[22] user#11 <dateandtime>-29599058
 ----------------------------------------
-Summarize the whole conversation.
+Create an updated cumulative summary of the conversation. It may already contain a summary of earlier history; use that as the starting point, then incorporate the later messages. Preserve important facts, decisions, preferences, constraints, and unresolved questions. Return only the updated summary.
 
 [23] assistant#11 <dateandtime>-d138ca5e
 ----------------------------------------
