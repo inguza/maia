@@ -596,8 +596,8 @@ read_file() {
 
     while true; do
 	local line
-	IFS= read -r line
-	local status=$?
+	local status=0
+	IFS= read -r line || status=$?
 	[[ $status -eq 0 || -n "$line" ]] || break
 	if [[ -v MSYSTEM ]] ; then
 	    line="$(strip_cr "$line")"

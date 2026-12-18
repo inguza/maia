@@ -2628,8 +2628,9 @@ mcp_request_stdio() {
 	   '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' \
 	   >&${mcp_send}
 
-    # Ask for tools
-    IFS= read -r request
+    # Ask for tools. Empty stdin is valid; let the MCP server decide whether
+    # an empty request is acceptable.
+    IFS= read -r request || :
     printf '%s\n' "$request" >&${mcp_send}
     if ! IFS= read -r response <&${mcp_recv}; then
 	die "'$mcpname' MCP server closed the connection without responding"
@@ -2703,8 +2704,9 @@ mcp_request_http() {
          >/dev/null ||
         die "MCP initialization notification failed."
 
-    # Ask for tools / execute the actual request
-    IFS= read -r request
+    # Ask for tools / execute the actual request. Empty stdin is valid; let
+    # the MCP server decide whether an empty request is acceptable.
+    IFS= read -r request || :
 
     response=$(
         curl -sS -L \
