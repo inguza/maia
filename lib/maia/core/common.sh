@@ -13,6 +13,8 @@ DEFAULT_SYSTEM_PROMPT_TXT="You are a helpful, knowledgeable assistant operating 
 DEFAULT_TOOLS_PROMPT_TXT="# Tools\n\n- Multiple tool calls are run in parallel. Tool calls do not receive the results of other tool calls.\n"
 DEFAILT_TOOL_INSTR_PROMPT_TXT=""
 DEFAULT_TOOLSET_PROMPT_TXT=""
+DEFAULT_COMMAND_PROMPT_TXT="# Pre-approved commands and options; option arguments may be supplied. Other forms may require user approval.\n\n"
+DEFAULT_EXEC_APPROVAL_PROMPT_DESC=""
 DEFAULT_SUMMARIZE_PROMPT_TXT="Create an updated cumulative summary of the conversation. It may already contain a summary of earlier history; use that as the starting point, then incorporate the later messages. Preserve important facts, decisions, preferences, constraints, and unresolved questions. Return only the updated summary.\n"
 DEFAULT_SKILLS_PROMPT_TXT="# Available skills\n\n"
 DEFAULT_SKILLSCONTEXT_PROMPT_TXT="# Skills\n\n"
@@ -2001,6 +2003,7 @@ prompt_for_scope() {
 	read_file "$f"
     else
 	local T="${type^^}"
+	T="${T//-/_}"
 	local E="${ext^^}"
 	local var="DEFAULT_${T}_PROMPT_${E}"
 	printf '%b' "${!var}"

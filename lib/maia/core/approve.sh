@@ -145,14 +145,69 @@ _approve_collect_exec_definition_sources() {
     done
 }
 
+# Generate the compact LLM-facing summary from the exact approved rules.
+# This is guidance only; the compiled rules remain authoritative.
+_approve_generate_exec_description() {
+    local output_file="$1" rule body command display_command token option options line
+    shift
+    local -a approved_rules=("$@") rule_tokens=()
+    local -A seen_lines=() seen_options=()
+
+    {
+        printf '%s\n' '# Pre-approved commands and options; option arguments may be supplied. Other forms may require user approval.'
+        for rule in "${approved_rules[@]}"; do
+            body="${rule%:exec}"
+            read -r -a rule_tokens <<< "$body"
+            ((${#rule_tokens[@]} > 0)) || continue
+            command="${rule_tokens[0]}"
+            if [[ "$command" == \{* ]]; then
+                command="${rule_tokens[1]:-}"
+            fi
+            while [[ "$command" == *'}' ]]; do
+                command="${command%?}"
+            done
+            [[ -n "$command" ]] || continue
+
+            # Preserve a fixed subcommand in the displayed command form, e.g.
+            # show distinct option sets for `git diff` and `git status`.
+            display_command="$command"
+            if [[ "$command" == git && ${#rule_tokens[@]} -gt 1 && "${rule_tokens[1]}" != -* ]]; then
+                display_command+=" ${rule_tokens[1]}"
+            fi
+
+            options=""
+            seen_options=()
+            for token in "${rule_tokens[@]}"; do
+                option="$token"
+                while [[ "$option" == \[* || "$option" == \{* ]]; do
+                    option="${option#?}"
+                done
+                while [[ "$option" == *']' || "$option" == *'}' ]]; do
+                    option="${option%?}"
+                done
+                if [[ "$option" == -* && ! -v seen_options["$option"] ]]; then
+                    seen_options["$option"]=1
+                    options+=" $option"
+                fi
+            done
+
+            line="- $display_command$options"
+            if [[ ! -v seen_lines["$line"] ]]; then
+                seen_lines["$line"]=1
+                printf '%s\n' "$line"
+            fi
+        done
+    } > "$output_file"
+}
+
 # Compile effective execution definitions and grants into the cache consumed by
 # command-exec. This management-side code is deliberately not sourced by tools.
 _approve_compile_exec_cache() {
     local mode="${1:-update}"
-    local approval_file session_path cache_file fingerprint tmp
+    local approval_file session_path cache_file description_file fingerprint tmp description_tmp
     local source rule line body spec name effect target granted_effect def_index grant_index
     local -a source_files=() definition_sources=() definition_names=() definition_effects=() definition_rules=()
-    local -a grants_names=() grants_effects=() candidates=() direct_rules=()
+    local -a grants_names=() grants_effects=() candidates=() direct_rules=() approved_rules=()
     local -A emitted=()
 
     _approve_collect_exec_definition_sources session definition_sources
@@ -163,9 +218,10 @@ _approve_compile_exec_cache() {
         return 1
     fi
     cache_file="$session_path/exec-approval.rules"
+    description_file="$session_path/exec-approval.desc"
 
     fingerprint="$({
-        printf '%s\n' 'exec-approval-cache-v2'
+        printf '%s\n' 'exec-approval-cache-v1'
         for source in "${source_files[@]}"; do
             printf 'SOURCE:%s\n' "$source"
             if [[ -n "$source" && -f "$source" ]]; then
@@ -175,8 +231,11 @@ _approve_compile_exec_cache() {
         done
     } | sha256sum)"
     fingerprint="${fingerprint%% *}"
-    if [[ "$mode" == update && -f "$cache_file" ]] && IFS= read -r line < "$cache_file" && [[ "$line" == "# source-hash: $fingerprint" ]]; then
-        return 0
+    if [[ "$mode" == update && -f "$cache_file" && -f "$description_file" ]]; then
+        IFS= read -r line < "$cache_file"
+        if [[ "$line" == "# source-hash: $fingerprint" ]]; then
+            return 0
+        fi
     fi
     if [[ "$mode" != update && "$mode" != refresh && "$mode" != verify ]]; then
         return 2
@@ -257,12 +316,16 @@ _approve_compile_exec_cache() {
     done
 
     tmp="$(mktemp "$session_path/.exec-approval.XXXXXX")" || return 1
+    description_tmp="$(mktemp "$session_path/.exec-approval-desc.XXXXXX")" || { rm -f -- "$tmp"; return 1; }
     {
         printf '# source-hash: %s\n' "$fingerprint"
         for rule in "${direct_rules[@]}"; do
             if [[ ! -v emitted["$rule"] ]]; then
                 printf '%s\n' "$rule"
                 emitted["$rule"]=1
+            fi
+            if [[ "$rule" == *:exec ]]; then
+                approved_rules+=("$rule")
             fi
         done
         for ((def_index=0; def_index<${#definition_names[@]}; def_index++)); do
@@ -278,6 +341,7 @@ _approve_compile_exec_cache() {
                     fi
                     if [[ "$effect_allowed" == true ]]; then
                         rule="${definition_rules[def_index]}"
+                        approved_rules+=("$rule")
                         if [[ ! -v emitted["$rule"] ]]; then
                             printf '%s\n' "$rule"
                             emitted["$rule"]=1
@@ -287,24 +351,40 @@ _approve_compile_exec_cache() {
                 fi
             done
         done
-    } > "$tmp" || { rm -f -- "$tmp"; return 1; }
-    if ! chmod 600 "$tmp"; then
-        rm -f -- "$tmp"
+    } > "$tmp" || { rm -f -- "$tmp" "$description_tmp"; return 1; }
+    if ! _approve_generate_exec_description "$description_tmp" "${approved_rules[@]}"; then
+        rm -f -- "$tmp" "$description_tmp"
+        return 1
+    fi
+    if ! chmod 600 "$tmp" "$description_tmp"; then
+        rm -f -- "$tmp" "$description_tmp"
         return 1
     fi
     if [[ "$mode" == verify ]]; then
-        if [[ -f "$cache_file" ]] && cmp -s -- "$tmp" "$cache_file"; then
-            rm -f -- "$tmp"
-            notice "Execution approval cache is up to date."
+        if [[ -f "$cache_file" && -f "$description_file" ]] && cmp -s -- "$tmp" "$cache_file" && cmp -s -- "$description_tmp" "$description_file"; then
+            rm -f -- "$tmp" "$description_tmp"
+            notice "Execution approval cache and description are up to date."
             return 0
         fi
-        warn "Execution approval cache is out of date. Run 'maia approve --type exec refresh'."
+        warn "Execution approval cache or description is out of date. Run 'maia approve --type exec refresh'."
         if [[ -f "$cache_file" ]]; then
             diff -u -- "$cache_file" "$tmp" || true
         else
             printf 'Execution approval cache is missing: %s\n' "$cache_file"
         fi
-        rm -f -- "$tmp"
+        if [[ -f "$description_file" ]]; then
+            diff -u -- "$description_file" "$description_tmp" || true
+        else
+            printf 'Execution approval description is missing: %s\n' "$description_file"
+        fi
+        rm -f -- "$tmp" "$description_tmp"
+        return 1
+    fi
+    # Install the description first and the fingerprinted cache last. The cache
+    # therefore never claims to be current unless its matching description was
+    # successfully written too.
+    if ! mv -f -- "$description_tmp" "$description_file"; then
+        rm -f -- "$tmp" "$description_tmp"
         return 1
     fi
     if ! mv -f -- "$tmp" "$cache_file"; then

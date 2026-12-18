@@ -203,6 +203,10 @@ build_system_text() {
 		sys+=$'\n\n'"$tool_instruction"$'\n'
 	    fi
 	done
+        local exec_approval_description="$(prompt_for_scope "session" "exec-approval" "desc")"
+        if [[ -n "$exec_approval_description" ]] ; then
+            sys+=$'\n\n'"$exec_approval_description"$'\n'
+        fi
     fi
     if [[ -n "$skill_list" ]] ; then
 	local slisth="$(prompt_for_scope "session" "skills")"
