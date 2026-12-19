@@ -59,8 +59,32 @@ exit 0;
 ################# Help Functions ##############################
 ###############################################################
 
-sub build_relaxed_existing_pattern {
+sub build_pattern {
     my ($old) = @_;
+    my @parts;
+    for my $char (split //, $old) {
+	if ($char eq "\\") {
+	    push @parts, '\\\\{1,2}';
+	} else {
+	    push @parts, quotemeta($char);
+	}
+    }
+    return join('', @parts);
+}
+
+sub build_old_new_backslashed_pattern {
+    my ($old, $new) = @_;
+    my $pattern;
+    if ($old =~ /\\\\/) {
+	$new =~ s/\\\\/\\/g;
+	$old =~ s/\\\\/\\/g;
+	$pattern = &build_pattern($old);
+    }
+    return ($pattern, $old, $new);
+}
+
+sub build_relaxed_existing_pattern {
+    my ($old, $backslash_variant) = @_;
 
     # TODO, handle \r\n
     my @lines = split(/\n/, $old, -1);
@@ -68,13 +92,24 @@ sub build_relaxed_existing_pattern {
 
     my @parts;
     for my $line (@lines) {
-	$line =~ s/^\s+//;
-        $line =~ s/\s+$//;
-        my $escaped = quotemeta($line);
-        push @parts, '^\\s*' . $escaped . '\\s*$';
+	$line =~ s/^[ \t]+//;
+        $line =~ s/[ \t]+$//;
+        my $escaped = $backslash_variant
+            ? &build_pattern($line)
+            : quotemeta($line);
+        push @parts, '^[ \t]*' . $escaped . '[ \t]*$';
     }
 
     return join('\\n', @parts);
+}
+
+sub count_trailing_newlines {
+    my ($text) = @_;
+    my $count = 0;
+    while ($text =~ s/(?:\r\n|\n)\z//) {
+        $count++;
+    }
+    return $count;
 }
 
 sub change_file {
@@ -85,6 +120,16 @@ sub change_file {
 	return;
     }
 
+    # The LLM may include a trailing newline in the 'old' text even when the
+    # actual file does not end with a newline. Therefore we count the number of
+    # newlines and add one synthetic one before the matching. After we check if
+    # we should strip it.
+    my $nnl = count_trailing_newlines($content);
+    my $snnl = 0;
+    if ($nnl == 0) {
+        $content .= "\n";
+        $snnl = 1;
+    }
 
     my $sep = "";
     my $i = 0;
@@ -119,49 +164,38 @@ sub change_file {
 	    last;
 	}
 
-	# Find the old text and substitute
+	# Find the old text and substitute, preferring the exact literal match.
 	my $pos = index($content, $old);
-	if ($pos < 0) {
-	    # The LLM may include a trailing newline in the 'old' text even when the
-	    # actual file does not end with a newline. In that case we can try a safe
-	    # fallback: if 'old' ends with a newline, strip the final newline from
-	    # both 'old' and 'new' and check whether that variant matches exactly at
-	    # the end of the file. Only accept this EOF-only match to avoid accidental
-	    # mid-file replacements.
-	    if ($old =~ /\n\z/) {
-		my $old_no_nl = "$old";
-		$old_no_nl =~ s/\r?\n\z//;
-		my $new_no_nl = "$new";
-		$new_no_nl =~ s/\r?\n\z//;
-		my $rpos = rindex($content, $old_no_nl);
-		if ($rpos >= 0 && $rpos + length($old_no_nl) == length($content)) {
-		    # Found match at EOF without trailing newline. Replace that region.
-		    substr($content, $rpos, length($old_no_nl)) = $new_no_nl;
-		    next;
-		}
-	    }
-
-	    # Fallback: relaxed indentation-aware multiline match.
-	    # We only use this when the exact literal match failed.
-	    my $pattern = &build_relaxed_existing_pattern($old);
-	    if (defined $pattern) {
-		if ($content =~ s/$pattern/$new/sm) {
-		    next;
-		}
-	    }
-	    if ($old =~ /\n\z/) {
-		my $old_no_nl = "$old";
-		$old_no_nl =~ s/\r?\n\z//;
-		my $new_no_nl = "$new";
-		$new_no_nl =~ s/\r?\n\z//;
-		my $pattern = &build_relaxed_existing_pattern($old_no_nl);
-		if (defined $pattern) {
-		    if ($content =~ s/$pattern/${new_no_nl}/sm) {
-			next;
+	my $match = 0;
+	if ($pos >= 0) {
+	    substr($content, $pos, length($old)) = $new;
+	    $match = 1;
+	} else {
+	    # Preserve literal replacement behavior when an exact match exists.
+	    # Otherwise try backslash-normalized candidates before relaxed indentation.
+	    for my $case (qw(backslash backslash_relaxed relaxed)) {
+		my $tmpold = $old;
+		my $tmpnew = $new;
+		my $pattern;
+		if ($case eq "backslash") {
+		    ($pattern, $tmpold, $tmpnew) =
+			&build_old_new_backslashed_pattern($tmpold, $tmpnew);
+		} elsif ($case eq "backslash_relaxed") {
+		    ($pattern, $tmpold, $tmpnew) =
+			&build_old_new_backslashed_pattern($tmpold, $tmpnew);
+		    if (defined $pattern) {
+			$pattern = &build_relaxed_existing_pattern($tmpold, 1);
 		    }
+		} elsif ($case eq "relaxed") {
+		    $pattern = &build_relaxed_existing_pattern($tmpold, 0);
+		}
+		if (defined $pattern && $content =~ s/$pattern/$tmpnew/sm) {
+		    $match = 1;
+		    last;
 		}
 	    }
-
+	}
+	if (! $match) {
 	    $error .= "Change $i: Existing text not found. Skipping.\n";
 	    # Provide diagnostics
 	    open TF, ">>$txtfile";
@@ -176,11 +210,15 @@ sub change_file {
 	    printf TF "\n" if ($new !~ /\n$/);
 	    print TF "---- End ----\n";
 	    close(TF);
-	    next;
 	}
-	substr($content, $pos, length($old)) = $new;
     }
-    
+
+    if ($snnl) {
+        my $rnl = count_trailing_newlines($content);
+        if ($rnl > 0 && $rnl <= $nnl + $snnl) {
+            $content =~ s/(?:\r\n|\n)\z//;
+        }
+    }
+
     return $content;
 }
-
