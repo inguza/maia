@@ -7,8 +7,8 @@
         <label class="visually-hidden" for="known-file-path">File paths to add, one per line, or a pattern to remove</label>
         <textarea id="known-file-path" rows="1" autocomplete="off" placeholder="Path(s), one per line, relative to workspace root"></textarea>
         <div class="known-files-completion" data-known-files-role="completion" role="listbox" hidden></div>
-        <button type="button" data-known-files-action="remove-pattern">Remove</button>
-        <button type="button" data-known-files-action="add">Add</button>
+        <button type="button" data-known-files-action="remove-pattern" title="Remove pattern" aria-label="Remove pattern">-</button>
+        <button type="button" data-known-files-action="add" title="Add paths" aria-label="Add paths">+</button>
     </div>
     <div class="known-files-actions known-files-selection-actions">
         <button type="button" data-known-files-action="clear" title="Clear file list." aria-label="Clear file list.">Clear</button>
