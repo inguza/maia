@@ -224,8 +224,9 @@ value may be dash-prefixed or should be constrained by content. Inside an
 option group, write the option and its value pattern together, such as
 `[-d *]`; the matcher treats them as a pair.
 
-`§*` and `§+` must be the final rule element and consume the remaining
-ordinary arguments. `%<n>` matches exactly `n` path operands, for example `%1`
+`§*` and `§+` consume consecutive ordinary arguments at their position in the
+rule; matching then continues with the next rule element. `%<n>` matches exactly
+`n` path operands, for example `%1`
 for one path. `%*` and `%+` consume consecutive path operands until the next
 argument beginning with `-` (except the lone argument `-`), then matching
 continues with the next rule element. If `--` has already been matched, or

@@ -408,9 +408,6 @@ _exec_compile_rule() {
             token_file_modes+=("$parsed_mode")
             token_file_minimums+=("$parsed_minimum")
             token_file_expands+=(false)
-            if (( index != ${#tokens[@]} - 1 )); then
-                return 1
-            fi
         elif [[ "$token" =~ ^%([0-9]+)$ ]]; then
             token_types+=(pathcount)
             token_values+=("${BASH_REMATCH[1]}")
