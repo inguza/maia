@@ -254,8 +254,8 @@ approval_file_expand_and_check_paths() {
         matches=()
         if [[ "$expand" == true ]]; then
             case "$spec" in
-                *'*'*|*'?'*|*'['*)
-                    if ! mapfile_from_command matches bash -c 'cd -- "$1" && compgen -G "$2"' _ "$workspace_root" "$spec"; then
+                *'*'*|*'?'*|*'['*|*@\(*)
+                    if ! mapfile_from_command matches bash -O extglob -O globstar -c 'cd -- "$1" && compgen -G "$2"' _ "$workspace_root" "$spec"; then
                         matches=()
                     fi
                     ;;

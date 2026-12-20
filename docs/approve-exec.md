@@ -199,12 +199,12 @@ other rule element, the injected copy remains too and duplicates are possible.
 A literal `--` in an option group matches the option terminator. Arguments
 matched after it may begin with `-` and are treated as operands.
 
-`<argument-pattern>` matches one argv element. Unquoted patterns use
-shell-style glob matching: `*`, `?`, and bracket expressions. Thus `*` is a
-pattern for any characters within one argument; it does not consume multiple
-arguments. A slash-delimited `/.../` pattern is a Bash extended regular
-expression matched against the whole argument. Prefix an option pattern with
-`!` to deny a match.
+`<argument-pattern>` matches one argv element. Unquoted patterns use Bash
+pathname matching: `*`, `?`, bracket expressions, `**` (recursive matching),
+and extended patterns such as `@(a|b)`. Thus `*` is a pattern for any
+characters within one argument; it does not consume multiple arguments. A
+slash-delimited `/.../` pattern is a Bash extended regular expression matched
+against the whole argument. Prefix an option pattern with `!` to deny a match.
 
 `§<n>` is a positional count slot: it consumes exactly `n` ordinary arguments
 at that point in the rule. An ordinary argument is one that does not begin
