@@ -66,6 +66,12 @@ if (in_array($action, ['hide', 'unhide', 'delete'], true)) {
         history_action_error(400, 'A history index is required.');
     }
     $arguments = ['history', 'delete', (string) $index . '..'];
+} elseif (in_array($action, ['hide-above', 'hide-below'], true)) {
+    if (!is_int($index) && !(is_string($index) && ctype_digit($index))) {
+        history_action_error(400, 'A history index is required.');
+    }
+    $range = $action === 'hide-above' ? '..' . (string) $index : (string) $index . '..';
+    $arguments = ['history', 'hide', $range];
 } elseif ($action === 'clear') {
     $arguments[] = 'clear';
 } elseif ($action === 'hide-turn') {
