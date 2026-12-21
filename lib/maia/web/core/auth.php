@@ -98,7 +98,7 @@ function maia_auth_bootstrap(): never
     const message = document.getElementById('message');
     const value = new URLSearchParams(location.hash.slice(1)).get('auth');
     if (!value || !/^[0-9a-f]+:[0-9a-f]+$/.test(value)) {
-        message.innerHTML = 'Authentication failed. Run "<code>maia gui create</code>" and use the generated authentication URL.';
+        message.innerHTML = 'Authentication failed. Run "<code>maia token create --url ' + window.location + '</code>" and use the generated authentication URL.';
         return;
     }
     const cookiePath = {$cookiePathJson};
