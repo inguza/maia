@@ -49,19 +49,22 @@ for pathspec in "${pathspecs[@]}"; do
     while [[ "$pathspec" == /* ]]; do pathspec="${pathspec#/}"; done
     [[ -n "$pathspec" ]] || pathspec="."
 
-    matches=()
-    mapfile_from_command matches compgen -G "./$pathspec" || true
-    ((${#matches[@]} > 0)) || die "Pathspec '$pathspec' did not match any workspace paths."
     expanded=()
-    if expand_file_pathspecs expanded filter "${matches[@]}"; then
-        :
+    if expand_file_pathspecs expanded filter "$pathspec"; then
+        matched=false
+        for path in "${expanded[@]}"; do
+            if [[ -e "$path" || -L "$path" ]]; then
+                paths+=("$path")
+                matched=true
+            fi
+        done
+        [[ "$matched" == true ]] || die "Pathspec '$pathspec' did not match any workspace paths."
     else
         pathspec_status=$?
         if ((pathspec_status != 1)); then
             exit "$pathspec_status"
         fi
     fi
-    paths+=("${expanded[@]}")
 done
 
 if ((${#paths[@]} == 0)); then
