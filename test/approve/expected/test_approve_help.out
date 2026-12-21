@@ -1,0 +1,75 @@
+USAGE
+
+  maia approve [--type <type>] [--scope <scope>] <command>
+  maia approve --scope
+      Show the effective scope for the selected rule type.
+
+Manage file approvals (default), execution approvals, or execution-definition
+bundles. Each type is stored independently in the selected scope.
+
+File approval actions:
+ - append    Append data to a file
+ - create    Create a file
+ - change    Change content in a file (also allows append)
+ - delete    Delete a file
+ - write     Allows create, change, and moving a file
+ - propose   Create a change proposal for matching file operations
+ - deny      Forbid matching file access and operations
+ - readonly  Allow reads, but deny file modifications
+
+Unmatched file operations use default_file_policy setting.
+File deny rules are checked when files are added or copied into a fileset; existing fileset entries are not rechecked when a rule is added.
+
+
+Exec approval actions:
+
+ - propose   Create a exec proposel for matching command operation
+ - deny      Forbid exec
+ - exec	     Allow execution
+ - define    Define a tool name
+
+Unmatched exec operations use default_exec_policy setting.
+
+
+COMMANDS
+
+  view
+
+  append|enable|allow <entry> [...]
+      Add approval entries.
+
+  list [--json]
+      List defined command profiles, their concrete rules, and grant status.
+      * means allowed; ! means unavailable; *! means allowed but unavailable.
+
+  refresh
+      Rebuild effective execution approvals from all definition bundles and grants.
+      This operation is cross-type; --type is not required.
+
+  verify
+      Verify effective execution approvals against all definition bundles and grants.
+      This operation is cross-type; --type is not required.
+
+  replace <entry> [...]
+      Replace approval definition (same as clear and append)
+
+  disable <string> [<string> [...]]
+      Remove exact approval entries from the specified scope.
+
+  change <existing-line> <new-line>
+      Replace one exact approval entry. Quote lines containing spaces.
+
+  clear
+      Clear all approval definitions in the specified scope.
+
+  delete
+      Delete approval definitions from the specified scope.
+
+Example:
+  maia approve allow 'logs/*:append'
+
+OPTIONS
+
+  --scope <scope>  Use session, profile, workspace, home, user, or system.
+  --type <type>    Select file (default), exec (alias: exec-approval), or an exec-<name> bundle.
+  -h, --help       Show this help message and exit.

@@ -35,7 +35,7 @@ foreach (preg_split('/\R/', $rulesResult['output']) as $line) {
 $scope = trim($scopeResult['output']) ?: 'default';
 $commands = [];
 if ($type === 'exec') {
-    $commandsResult = approval_api_run(['approve', '--scope', $targetScope, 'list', '--json']);
+    $commandsResult = approval_api_run(['approve', '--type', 'exec', '--scope', $targetScope, 'list', '--json']);
     if ($commandsResult['status'] !== 0) {
         approval_api_error(502, trim($commandsResult['error']) ?: trim($commandsResult['output']) ?: 'Unable to list executable command profiles.');
     }

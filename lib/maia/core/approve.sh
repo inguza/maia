@@ -53,6 +53,7 @@ COMMANDS
 
   list [--json]
       List defined command profiles, their concrete rules, and grant status.
+      * means allowed; ! means unavailable; *! means allowed but unavailable.
 
   refresh
       Rebuild effective execution approvals from all definition bundles and grants.
@@ -200,6 +201,24 @@ _approve_generate_exec_description() {
     } > "$output_file"
 }
 
+# Return success only when the executable named by a compiled :exec rule is
+# available. Keep PATH unchanged here; unlike tools, command approvals do not
+# have an additional search path to add.
+_approve_exec_rule_is_executable() {
+    local body="${1%:exec}" command
+    local -a rule_tokens=()
+    read -r -a rule_tokens <<< "$body"
+    ((${#rule_tokens[@]} > 0)) || return 1
+    command="${rule_tokens[0]}"
+    if [[ "$command" == \{* ]]; then
+        command="${rule_tokens[1]:-}"
+    fi
+    while [[ "$command" == *'}' ]]; do
+        command="${command%?}"
+    done
+    [[ -n "$command" ]] && type -P "$command" >/dev/null 2>&1
+}
+
 # Compile effective execution definitions and grants into the cache consumed by
 # command-exec. This management-side code is deliberately not sourced by tools.
 _approve_compile_exec_cache() {
@@ -320,6 +339,9 @@ _approve_compile_exec_cache() {
     {
         printf '# source-hash: %s\n' "$fingerprint"
         for rule in "${direct_rules[@]}"; do
+            if [[ "$rule" == *:exec ]] && ! _approve_exec_rule_is_executable "$rule"; then
+                continue
+            fi
             if [[ ! -v emitted["$rule"] ]]; then
                 printf '%s\n' "$rule"
                 emitted["$rule"]=1
@@ -341,6 +363,7 @@ _approve_compile_exec_cache() {
                     fi
                     if [[ "$effect_allowed" == true ]]; then
                         rule="${definition_rules[def_index]}"
+                        _approve_exec_rule_is_executable "$rule" || continue
                         approved_rules+=("$rule")
                         if [[ ! -v emitted["$rule"] ]]; then
                             printf '%s\n' "$rule"
@@ -401,7 +424,7 @@ _approve_compile_exec_cache() {
 # of the --type edit target.
 _approve_list_exec_definitions() {
     local scope="$1" format="${2:-text}" source line body spec name effect target granted_effect
-    local def_index grant_index candidate is_profile_ref allowed rule output_key
+    local def_index grant_index candidate is_profile_ref allowed available rule output_key
     local tmp
     local -a sources=() definition_sources=() definition_names=() definition_effects=() definition_rules=() definition_files=()
     local -a grant_names=() grant_effects=() candidates=()
@@ -488,26 +511,21 @@ _approve_list_exec_definitions() {
         done
         source="${definition_files[def_index]}"
         output_key="$name|$effect|$source"
-        if [[ ! -v seen_output["$output_key"] ]]; then
-            seen_output["$output_key"]=1
-            jq -cn --arg name "$name" --arg effect "$effect" --arg file "$source" --argjson allowed "$allowed" \
-                '{name:$name,effect:$effect,file:$file,allowed:$allowed}' >> "$tmp"
-        else
-            # Existing row may be not allowed while another rule for the same
-            # profile/file is allowed; merge status in the output phase below.
-            jq -cn --arg name "$name" --arg effect "$effect" --arg file "$source" --argjson allowed "$allowed" \
-                '{name:$name,effect:$effect,file:$file,allowed:$allowed}' >> "$tmp"
-        fi
+        available=false
+        _approve_exec_rule_is_executable "$rule" && available=true
+        jq -cn --arg name "$name" --arg effect "$effect" --arg file "$source" \
+            --argjson allowed "$allowed" --argjson available "$available" \
+            '{name:$name,effect:$effect,file:$file,allowed:$allowed,available:$available}' >> "$tmp"
     done
 
     if [[ "$format" == json ]]; then
-        jq -s 'group_by([.name,.effect,.file]) | map({name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),file:.[0].file,allowed:any(.[];.allowed)})' "$tmp"
+        jq -s 'group_by([.name,.effect,.file]) | map({name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),file:.[0].file,allowed:any(.[];.allowed),available:all(.[];.available)})' "$tmp"
     else
         printf '   %-32s %-16s (%s)\n' 'Name' 'Effects' 'File'
         printf '%s\n' '------------------------------------------------------------------------------------'
         if [[ -s "$tmp" ]]; then
-            jq -s 'group_by([.name,.effect,.file]) | .[] | {name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),file:.[0].file,allowed:any(.[];.allowed)}' "$tmp" |
-                jq -r '[ (if .allowed then "* " else "  " end), .name, .effect, ("(" + .file + ")") ] | @tsv' |
+            jq -s 'group_by([.name,.effect,.file]) | .[] | {name:.[0].name,effect:(if .[0].effect == "none" then "-" else .[0].effect end),file:.[0].file,allowed:any(.[];.allowed),available:all(.[];.available)}' "$tmp" |
+                jq -r '[ (if .available then (if .allowed then "* " else "  " end) else (if .allowed then "*!" else "! " end) end), .name, .effect, ("(" + .file + ")") ] | @tsv' |
                 while IFS=$'\t' read -r marker name effect file; do
                     printf '%s %-32s %-16s %s\n' "$marker" "$name" "$effect" "$file"
                 done
