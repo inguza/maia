@@ -105,7 +105,11 @@ function maia_workspace_is_usable(string $name): bool
     if ($root === null) {
         return $cache[$name] = false;
     }
-    return $cache[$name] = (maia_policy_bool('allow_external_workspaces') || maia_path_within_home($root));
+    return $cache[$name] = (
+        maia_policy_bool('allow_external_workspaces') ||
+        maia_policy_bool('allow_external_workspace_paths') ||
+        maia_path_within_home($root)
+    );
 }
 
 function maia_relative_home_path(string $path): string

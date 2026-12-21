@@ -83,6 +83,21 @@ body.sidebar-open::before, body.sidebar-open > .sidebar-toggle { display: none; 
 .sidebar-dialog input, .sidebar-dialog select { font: inherit; min-height: 2rem; padding: .25rem; }
 .sidebar-dialog-actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; }
 .sidebar-dialog-actions button { margin: 0; }
+.sidebar-workspace-create-status {
+    border-left: .2rem solid transparent;
+    margin: .6rem 0; padding: .45rem .65rem;
+}
+.sidebar-workspace-create-status.error {
+    background: color-mix(in srgb, #b91c1c 8%, Canvas);
+    border-left-color: #b91c1c;
+    color: color-mix(in srgb, #b91c1c 88%, CanvasText);
+}
+.sidebar-workspace-create-status.success {
+    background: color-mix(in srgb, #15803d 8%, Canvas);
+    border-left-color: #15803d;
+    color: color-mix(in srgb, #15803d 88%, CanvasText);
+}
+.sidebar-workspace-create-status[hidden] { display: none; }
 .sidebar-list a { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sidebar-list a:hover { background: color-mix(in srgb, #2563eb 12%, Canvas); }
 .sidebar-placeholder { margin: .4rem 0; color: #6b7280; font-size: .9rem; }

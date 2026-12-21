@@ -77,29 +77,33 @@ $allowExternalPaths = maia_policy_bool('allow_external_workspace_paths');
 $path = maia_expand_home_path($path);
 $resolvedPath = realpath($path);
 if ($resolvedPath === false) {
-    // Always ask first when the target is missing. Validate containment only
-    // after consent, immediately before creating the directory.
-    if (!$createPath) {
-        workspace_create_error(409, 'The workspace directory does not exist.', 'workspace_path_missing');
-    }
+    // Validate policy and the target's existing parent before asking the UI
+    // whether it should create the missing directory. This avoids prompting
+    // users to create a path that policy will reject.
     $directoryToCreate = workspace_create_missing_path($path, $allowExternalPaths);
     if ($directoryToCreate === null) {
+        if (!$allowExternalPaths && workspace_create_missing_path($path, true) !== null) {
+            workspace_create_error(403, 'This path is outside MAIA home. The allow_external_workspace_paths policy is disabled.');
+        }
         $message = $allowExternalPaths
             ? 'The workspace directory cannot be created at that path.'
             : 'The workspace path must be inside MAIA home and may not traverse above it.';
         workspace_create_error(400, $message);
+    }
+    if (!$createPath) {
+        workspace_create_error(409, 'The workspace directory does not exist.', 'workspace_path_missing');
     }
     if (!is_dir($directoryToCreate) && !@mkdir($directoryToCreate, 0775, true) && !is_dir($directoryToCreate)) {
         workspace_create_error(500, 'Unable to create the workspace directory.');
     }
     $resolvedPath = realpath($directoryToCreate);
 }
-if ($resolvedPath === false || !is_dir($resolvedPath) ||
-    (!$allowExternalPaths && !maia_path_within_home($resolvedPath))) {
-    $message = $allowExternalPaths
-        ? 'The workspace path must be an existing directory.'
-        : 'The workspace path must be an existing directory inside MAIA home.';
-    workspace_create_error(400, $message);
+if ($resolvedPath !== false && is_dir($resolvedPath) && !$allowExternalPaths &&
+    !maia_path_within_home($resolvedPath)) {
+    workspace_create_error(403, 'This directory is outside MAIA home. The allow_external_workspace_paths policy is disabled.');
+}
+if ($resolvedPath === false || !is_dir($resolvedPath)) {
+    workspace_create_error(400, 'The workspace path must be an existing directory.');
 }
 $path = $resolvedPath;
 

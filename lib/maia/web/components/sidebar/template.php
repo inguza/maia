@@ -36,7 +36,12 @@
     </section>
 
     <section class="sidebar-section">
-        <h2>Workspaces</h2>
+        <div class="sidebar-section-heading">
+            <h2>Workspaces</h2>
+            <div class="sidebar-section-actions">
+                <button id="workspace-create-top" class="sidebar-small-button sidebar-icon-button" type="button" aria-label="Create workspace" title="Create workspace"></button>
+            </div>
+        </div>
         <form id="workspace-search" class="resource-search">
             <label class="visually-hidden" for="workspace-search-input">Find or create workspace</label>
             <input id="workspace-search-input" type="search" autocomplete="off" placeholder="Workspace name">
@@ -82,6 +87,24 @@
         <div class="sidebar-dialog-actions">
             <button class="action-cancel" type="submit" value="cancel">Cancel</button>
             <button class="action-normal" type="submit" value="create">Create</button>
+        </div>
+    </form>
+</dialog>
+<dialog id="sidebar-workspace-create-dialog" class="sidebar-dialog">
+    <form id="sidebar-workspace-create-form" method="dialog">
+        <h2>Create workspace</h2>
+        <label for="sidebar-workspace-create-name">Workspace name
+            <input id="sidebar-workspace-create-name" type="text" autocomplete="off" required>
+        </label>
+        <label for="sidebar-workspace-create-path">Directory path
+            <input id="sidebar-workspace-create-path" type="text" autocomplete="off" required>
+        </label>
+        <p id="sidebar-workspace-create-policy" role="status"></p>
+        <p id="sidebar-workspace-create-status" class="sidebar-workspace-create-status error" role="alert" aria-live="assertive" hidden></p>
+        <div class="sidebar-dialog-actions">
+            <button class="action-cancel" type="submit" value="cancel">Cancel</button>
+            <button id="sidebar-workspace-create-submit" class="action-normal" type="submit" value="create">Create</button>
+            <button id="sidebar-workspace-create-done" class="action-normal" type="submit" value="done" hidden>Done</button>
         </div>
     </form>
 </dialog>

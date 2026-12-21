@@ -31,7 +31,22 @@ function maia_request_path(): string
 function maia_home_dir(): ?string
 {
     $home = getenv('MAIA_HOME');
-    return is_string($home) && $home !== '' ? $home . DIRECTORY_SEPARATOR . '.maia' : null;
+    if (!is_string($home) || $home === '') {
+        return null;
+    }
+
+    // The GUI server exports the resolved MAIA data directory itself, while
+    // ordinary CLI configuration uses MAIA_HOME as its parent. Accept both
+    // forms so web APIs inspect the same manifests and policy files as MAIA.
+    $resolved = realpath($home);
+    if ($resolved !== false && (
+        basename($resolved) === '.maia' ||
+        is_dir($resolved . DIRECTORY_SEPARATOR . 'workspaces') ||
+        is_dir($resolved . DIRECTORY_SEPARATOR . 'sessions')
+    )) {
+        return $resolved;
+    }
+    return $home . DIRECTORY_SEPARATOR . '.maia';
 }
 
 function maia_binary(): string
@@ -101,7 +116,12 @@ function myl_get(string $file, string $field): ?string
     return $values[$field];
 }
 
-/** Return the merged web policy for this request; later files take precedence. */
+/**
+ * Return the merged web policy using the same scope precedence as
+ * load_scoped_myl(..., POLICY_ORDER) in core/common.sh. Policy_ORDER is
+ * system, home, libconfig, default (highest priority first), so files must be
+ * loaded in reverse order for later, higher-priority scopes to override.
+ */
 function maia_policy(): array
 {
     static $policy = null;
@@ -109,16 +129,24 @@ function maia_policy(): array
         return $policy;
     }
 
-    $binary = realpath(maia_binary());
-    $libconfig = $binary === false
-        ? null
-        : dirname(dirname($binary)) . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR
-            . 'maia' . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'policy.myl';
+    // MAIA_CONFIG_DIR is exported by bin/maia and is the authoritative path
+    // used by the CLI. Deriving it from MAIA_BIN can silently select the wrong
+    // installation (for example, with symlinks or a reused GUI server).
+    $configDirectory = getenv('MAIA_CONFIG_DIR');
+    if (!is_string($configDirectory) || $configDirectory === '') {
+        $binary = realpath(maia_binary());
+        $configDirectory = $binary === false
+            ? null
+            : dirname(dirname($binary)) . DIRECTORY_SEPARATOR . 'lib' . DIRECTORY_SEPARATOR
+                . 'maia' . DIRECTORY_SEPARATOR . 'config';
+    }
     $home = maia_home_dir();
+    // load_scoped_myl processes POLICY_ORDER from lowest to highest priority:
+    // libconfig, home, then system. Defaults currently define no policy values.
     $sources = [
+        $configDirectory === null ? null : $configDirectory . DIRECTORY_SEPARATOR . 'policy.myl',
         $home === null ? null : $home . DIRECTORY_SEPARATOR . 'policy.myl',
         '/etc/maia/policy.myl',
-        $libconfig,
     ];
 
     $policy = [];
