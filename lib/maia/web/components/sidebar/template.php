@@ -104,7 +104,6 @@
         <div class="sidebar-dialog-actions">
             <button class="action-cancel" type="submit" value="cancel">Cancel</button>
             <button id="sidebar-workspace-create-submit" class="action-normal" type="submit" value="create">Create</button>
-            <button id="sidebar-workspace-create-done" class="action-normal" type="submit" value="done" hidden>Done</button>
         </div>
     </form>
 </dialog>
