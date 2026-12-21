@@ -11,6 +11,7 @@ set -eo pipefail
 
 . "$MAIA_TOOLS_LIB_DIR/common.sh"
 . "$MAIA_TOOLS_LIB_DIR/session-common.sh"
+. "$MAIA_TOOLS_LIB_DIR/file-common.sh"
 
 declare -A param
 parseparam
@@ -47,7 +48,13 @@ for filepattern in "${filepatterns[@]}" ; do
         warn "$filepattern is a resource, not a file. This tool only handles files."
         continue
     fi
-    mapfile_from_command files compgen -G "$filepattern" || true
+    files=()
+    if expand_file_pathspecs files filter --minimum 0 -- "$filepattern"; then
+        :
+    else
+        status=$?
+        exit "$status"
+    fi
     if [[ ${#files[@]} == 0 ]] ; then
 	warn "File '$filepattern' not found, skipping."
         continue
@@ -59,7 +66,7 @@ for filepattern in "${filepatterns[@]}" ; do
 	fi
 	if [[ ! -f "$file" ]] ; then
 	    # Unlikely to appear but it could happen if the file is just removed
-	    warn "$file not found, skipping."       
+	    warn "File '$file' not found, skipping."       
 	    continue
 	fi
 	if [[ -n "$startline" || -n "$endline" ]] ; then
