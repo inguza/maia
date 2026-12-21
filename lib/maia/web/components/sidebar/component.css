@@ -37,7 +37,7 @@ body.sidebar-open::before, body.sidebar-open > .sidebar-toggle { display: none; 
 .resource-search button { margin: 0; padding: .4rem .65rem; }
 .sidebar-list {
     list-style: none; margin: .4rem 0; padding: 0;
-    max-height: min(16vh, 8rem); overflow-y: auto; overscroll-behavior: contain;
+    max-height: none; overflow-y: auto; overscroll-behavior: contain;
 }
 #session-list { max-height: none; }
 .sidebar-list li {
