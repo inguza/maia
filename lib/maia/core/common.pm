@@ -41,7 +41,7 @@ sub read_file {
 sub read_json_file {
     my ($path) = @_;
     my $content = &read_file($path);
-    my $json = JSON::PP->new->decode($content);
+    my $json = JSON::PP->new->utf8->decode($content);
     return $json;
 }
 
