@@ -88,6 +88,10 @@ function maia_auth_bootstrap(): never
     $cookiePath = maia_base_path() . '/' ?: '/';
     $cookiePathJson = json_encode($cookiePath, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store, no-cache, must-revalidate');
+    header('Pragma: no-cache');
+    header('Expires: 0');
+    header('Referrer-Policy: no-referrer');
     http_response_code(401);
     echo <<<HTML
 <!doctype html>
@@ -96,16 +100,27 @@ function maia_auth_bootstrap(): never
 <script>
 (() => {
     const message = document.getElementById('message');
-    const value = new URLSearchParams(location.hash.slice(1)).get('auth');
-    if (!value || !/^[0-9a-f]+:[0-9a-f]+$/.test(value)) {
-        message.innerHTML = 'Authentication failed. Run "<code>maia token create --url ' + window.location + '</code>" and use the generated authentication URL.';
-        return;
-    }
     const cookiePath = {$cookiePathJson};
-    document.cookie = 'MAIA_GUI_AUTH=' + value + '; Path=' + cookiePath + '; SameSite=Lax';
-    message.textContent = 'Authentication token received. Reloading...';
-    history.replaceState({}, '', location.pathname + location.search);
-    location.reload();
+    let authenticating = false;
+
+    function authenticateFromFragment() {
+        const value = new URLSearchParams(location.hash.slice(1)).get('auth');
+        if (!value || !/^[0-9a-f]+:[0-9a-f]+$/.test(value)) {
+            message.innerHTML = 'Authentication failed. Run "<code>maia token create --url ' + window.location + '</code>" and use the generated authentication URL.';
+            return;
+        }
+        if (authenticating) {
+            return;
+        }
+        authenticating = true;
+        document.cookie = 'MAIA_GUI_AUTH=' + value + '; Path=' + cookiePath + '; SameSite=Lax';
+        message.textContent = 'Authentication token received. Reloading...';
+        history.replaceState({}, '', location.pathname + location.search);
+        location.reload();
+    }
+
+    window.addEventListener('hashchange', authenticateFromFragment);
+    authenticateFromFragment();
 })();
 </script></body></html>
 HTML;
