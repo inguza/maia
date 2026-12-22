@@ -27,6 +27,12 @@ abstract class Page
 
     abstract public function title(): string;
 
+    /** Title for the browser tab/window; defaults to the visible page title. */
+    public function browserTitle(): string
+    {
+        return $this->title();
+    }
+
     /** CSS class for the document body. */
     public function bodyClass(): string
     {

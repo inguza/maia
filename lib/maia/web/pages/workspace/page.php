@@ -81,6 +81,11 @@ final class WorkspacePage extends Page
         return 'MAIA - workspace: ' . $this->workspaceName;
     }
 
+    public function browserTitle(): string
+    {
+        return $this->workspaceName . ' workspace - MAIA';
+    }
+
     public function bodyClass(): string
     {
         return 'workspace-page';

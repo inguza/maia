@@ -88,6 +88,11 @@ final class HomePage extends Page
         return 'MAIA - home';
     }
 
+    public function browserTitle(): string
+    {
+        return 'home - MAIA';
+    }
+
     public function bodyClass(): string
     {
         return 'home-page';

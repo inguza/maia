@@ -91,7 +91,7 @@ function maia_auth_bootstrap(): never
     http_response_code(401);
     echo <<<HTML
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>MAIA authentication</title></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Authentication - MAIA</title></head>
 <body><main><h1>MAIA authentication required</h1><p id="message">Checking authentication link...</p></main>
 <script>
 (() => {

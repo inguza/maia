@@ -38,6 +38,11 @@ final class ChangePage extends Page
         return 'MAIA - change: ' . $this->changeId;
     }
 
+    public function browserTitle(): string
+    {
+        return $this->changeId . ' change - ' . $this->sessionName . ' session - MAIA';
+    }
+
     public function bodyClass(): string
     {
         return 'change-page';

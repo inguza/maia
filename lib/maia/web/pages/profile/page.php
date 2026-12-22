@@ -80,6 +80,11 @@ final class ProfilePage extends Page
         return 'MAIA - profile: ' . $this->profileName;
     }
 
+    public function browserTitle(): string
+    {
+        return $this->profileName . ' profile - MAIA';
+    }
+
     public function bodyClass(): string
     {
         return 'profile-page';

@@ -23,7 +23,7 @@ header('Referrer-Policy: no-referrer');
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>MAIA authentication QR code</title>
+    <title>Authentication QR code - MAIA</title>
     <style>
         :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
         body { margin: 0; padding: 2rem 1rem; }

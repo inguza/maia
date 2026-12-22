@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= \maia_escape_html($page->title()) ?></title>
+    <title><?= \maia_escape_html($page->browserTitle()) ?></title>
     <?= $page->stylesheetTags() ?>
 </head>
 <body class="<?= \maia_escape_html($page->bodyClass()) ?>"

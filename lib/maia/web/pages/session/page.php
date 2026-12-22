@@ -102,6 +102,11 @@ final class SessionPage extends Page
         return 'MAIA - session: ' . $this->sessionName;
     }
 
+    public function browserTitle(): string
+    {
+        return $this->sessionName . ' session - MAIA';
+    }
+
     public function bodyClass(): string
     {
         return 'session-page';

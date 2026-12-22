@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= \maia_escape_html($page->title()) ?></title>
+    <title><?= \maia_escape_html($page->browserTitle()) ?></title>
     <?= $page->stylesheetTags() ?>
 </head>
 <body class="change-page" data-maia-session="<?= \maia_escape_html($page->sessionName()) ?>"<?= $page->workspaceName() !== '' ? ' data-maia-workspace="' . \maia_escape_html($page->workspaceName()) . '"' : '' ?> data-maia-change-id="<?= \maia_escape_html($page->changeId()) ?>">

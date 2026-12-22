@@ -80,6 +80,15 @@ final class FilesystemPage extends Page
         return 'MAIA - Filesystem — ' . $context . ' — ' . $path;
     }
 
+    public function browserTitle(): string
+    {
+        $context = $this->sessionName !== ''
+            ? 'session ' . $this->sessionName
+            : 'workspace ' . $this->workspaceName;
+        $path = $this->relativePath === '' ? '/' : '/' . $this->relativePath;
+        return $context . ' - Filesystem ' . $path . ' - MAIA';
+    }
+
     public function bodyClass(): string
     {
         return 'filesystem-page';
