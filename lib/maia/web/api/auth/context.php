@@ -42,7 +42,7 @@ function auth_context_run(array $arguments): array
 
 function auth_context_list(): array
 {
-    $result = auth_context_run(['gui', 'list']);
+    $result = auth_context_run(['token', 'list']);
     if ($result['status'] !== 0) {
         auth_context_error(502, trim($result['error']) ?: 'Unable to list credentials.');
     }
@@ -91,7 +91,7 @@ if ($action === 'create') {
     if ($name !== '' && !preg_match('/^[A-Za-z0-9_-]+$/', $name)) {
         auth_context_error(400, 'Invalid credential name. Use only letters, digits, underscore and hyphen.');
     }
-    $arguments = ['gui', 'create'];
+    $arguments = ['token', 'create'];
     if ($name !== '') {
         $arguments[] = $name;
     }
@@ -139,7 +139,7 @@ if ($action === 'delete') {
     if (!preg_match('/^[A-Za-z0-9_-]+:[0-9a-f]+$/', $identifier)) {
         auth_context_error(400, 'Invalid credential identifier.');
     }
-    $result = auth_context_run(['gui', 'delete', $identifier]);
+    $result = auth_context_run(['token', 'delete', $identifier]);
     if ($result['status'] !== 0) {
         auth_context_error(502, trim($result['error']) ?: trim($result['output']) ?: 'Unable to delete the credential.');
     }
