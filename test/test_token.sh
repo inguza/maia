@@ -25,6 +25,16 @@ run_token_cmd() {
 # Test help output
 run_token_cmd "help" --help
 
+# Deleting one of two home-scope tokens leaves a single inline MYL value.
+# Let the standard expected-output checks verify that it remains listable.
+token_file="$XMAIA_HOME/.maia/auth.myl"
+printf 'tokens:\n  first:aaaaaaaaaaaaaaaaaaaaaaaa:%064d\n  second:bbbbbbbbbbbbbbbbbbbbbbbb:%064d\n' 0 0 > "$token_file"
+run_token_cmd "list_multiple" list
+run_token_cmd "delete_first" delete first:aaaaaaaaaaaaaaaaaaaaaaaa
+run_token_cmd "list_remaining" list
+run_token_cmd "delete_last" delete second:bbbbbbbbbbbbbbbbbbbbbbbb
+run_token_cmd "list_empty" list
+
 # Cleanup
 cleanup_maia_home
 common_cleanup_output_dir

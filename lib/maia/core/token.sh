@@ -54,7 +54,7 @@ gui_auth_create_token() {
 
 gui_auth_list() {
     local line name salt hash
-    while IFS= read -r line; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
         [[ "$line" =~ ^([^:]+):([0-9a-f]+):([0-9a-f]{64})$ ]] || continue
         name="${BASH_REMATCH[1]}"
         salt="${BASH_REMATCH[2]}"
@@ -67,7 +67,7 @@ gui_auth_delete() {
     [[ "$identifier" =~ ^([A-Za-z0-9_-]+):([0-9a-f]+)$ ]] || die "Invalid token identifier '$identifier'."
     local found=0
     local -a remaining=()
-    while IFS= read -r line; do
+    while IFS= read -r line || [[ -n "$line" ]]; do
         [[ -n "$line" ]] || continue
         IFS=: read -r name salt hash <<< "$line"
         if [[ "${name}:${salt}" == "$identifier" ]]; then
