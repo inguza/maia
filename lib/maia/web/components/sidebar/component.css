@@ -124,6 +124,13 @@ body.sidebar-open::before, body.sidebar-open > .sidebar-toggle { display: none; 
     background: color-mix(in srgb, #2563eb 14%, Canvas);
 }
 .sidebar-section-actions { align-items: center; display: flex; gap: .3rem; }
+.sidebar-sort-trigger {
+    align-items: center; border: 1px solid #9ca3af; border-radius: .25rem; cursor: pointer;
+    display: inline-flex; height: 1.6rem; justify-content: center; line-height: 1;
+    margin: 0; padding: 0; width: 1.6rem;
+}
+.sidebar-sort-trigger:hover { background: color-mix(in srgb, #2563eb 14%, Canvas); }
+.sidebar-sort-trigger .maia-action-menu-trigger-icon { font-size: 1.05rem; }
 .sidebar-icon-button svg { display: block; height: 1.05rem; width: 1.05rem; }
 .sidebar-session-create-child { flex: 0 0 auto; }
 .sidebar-session-groups { overflow: visible; }

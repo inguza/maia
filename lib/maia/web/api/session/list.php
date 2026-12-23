@@ -46,6 +46,20 @@ $isSidebarRequest = (string) ($_GET['sidebar'] ?? '') === '1';
 $readWorkspaceMetadata = !$isSidebarRequest || !maia_policy_bool('allow_external_workspaces');
 $items = [];
 foreach ($sessions as $name) {
+    $sessionDirectory = $home !== null && $home !== ''
+        ? $home . DIRECTORY_SEPARATOR . 'sessions' . DIRECTORY_SEPARATOR . $name
+        : '';
+    $historyPath = $sessionDirectory !== '' ? $sessionDirectory . DIRECTORY_SEPARATOR . 'history.json' : '';
+    $metadataPath = $sessionDirectory !== '' ? $sessionDirectory . DIRECTORY_SEPARATOR . 'session.myl' : '';
+    $historyModified = $historyPath !== '' && is_file($historyPath) ? filemtime($historyPath) : false;
+    $metadataModified = $metadataPath !== '' && is_file($metadataPath) ? filemtime($metadataPath) : false;
+    // Both files are part of a valid session. Use the newer file timestamp as
+    // the session's modified time for sidebar sorting.
+    if ($historyModified === false || $metadataModified === false) {
+        continue;
+    }
+    $modified = max($historyModified, $metadataModified);
+
     $workspace = '';
     if ($readWorkspaceMetadata && $home !== null && $home !== '') {
         $metadata = $home . DIRECTORY_SEPARATOR . 'sessions' . DIRECTORY_SEPARATOR
@@ -57,7 +71,7 @@ foreach ($sessions as $name) {
     if ($readWorkspaceMetadata && $workspace !== '' && !maia_workspace_is_usable($workspace)) {
         continue;
     }
-    $items[] = ['name' => $name, 'workspace' => $workspace];
+    $items[] = ['name' => $name, 'workspace' => $workspace, 'modified' => $modified];
 }
 $visibleNames = array_column($items, 'name');
 $preferred = $headerSelected !== ''

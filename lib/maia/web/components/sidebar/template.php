@@ -21,15 +21,15 @@
         <div class="sidebar-section-heading">
             <h2>Sessions</h2>
             <div class="sidebar-section-actions">
+                <button id="session-sort" class="sidebar-small-button sidebar-icon-button" type="button" aria-label="Sort sessions" title="Sort sessions"></button>
                 <button id="session-group-create" class="sidebar-small-button sidebar-icon-button" type="button" aria-label="Create session group" title="Create session group"></button>
                 <button id="session-create-top" class="sidebar-small-button sidebar-icon-button" type="button" aria-label="Create session" title="Create session"></button>
             </div>
         </div>
         <form id="session-search" class="resource-search">
-            <label class="visually-hidden" for="session-search-input">Find or create session</label>
+            <label class="visually-hidden" for="session-search-input">Find session</label>
             <input id="session-search-input" type="search" autocomplete="off" placeholder="Session name">
             <button type="submit" aria-label="Search or open session">&#x1F50D;</button>
-            <button id="session-create" type="button" aria-label="Create session" hidden>+</button>
         </form>
         <div id="session-list" class="sidebar-list sidebar-session-groups" aria-label="MAIA sessions"></div>
         <p id="session-list-placeholder" class="sidebar-placeholder" role="status">Loading sessions&hellip;</p>
@@ -43,10 +43,9 @@
             </div>
         </div>
         <form id="workspace-search" class="resource-search">
-            <label class="visually-hidden" for="workspace-search-input">Find or create workspace</label>
+            <label class="visually-hidden" for="workspace-search-input">Find workspace</label>
             <input id="workspace-search-input" type="search" autocomplete="off" placeholder="Workspace name">
             <button type="submit" aria-label="Search or open workspace">&#x1F50D;</button>
-            <button id="workspace-create" type="button" aria-label="Create workspace" hidden>+</button>
         </form>
         <ul id="workspace-list" class="sidebar-list" aria-label="MAIA workspaces"></ul>
         <p id="workspace-list-placeholder" class="sidebar-placeholder" role="status">Loading workspaces&hellip;</p>
