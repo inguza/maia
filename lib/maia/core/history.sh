@@ -1037,8 +1037,17 @@ history_prune() {
     selection_expression="$(history_selection_expression "$history_file" "${selectors[@]}")"
 
     acquire_lock "${history_file}.lock"
-    # Resolve selectors against the full history envelope, then use the
-    # selected permanent indexes while pruning the entries array.
+    if [[ "$mode" == "cut" ]]; then
+        local cut_filter cut_status=0
+        cut_filter="include \"history-prune-cut\"; (${selection_expression}) as \$positions | history_prune_cut(\$positions)"
+        json_modify "$history_file" -L "$MAIA_CORE_LIB_DIR" "$cut_filter" || cut_status=$?
+        release_lock "${history_file}.lock"
+        if (( cut_status != 0 )); then
+            return "$cut_status"
+        fi
+        info "Pruning done for selected entries '${selectors[*]}' with mode '$mode'."
+        return 0
+    fi
     local history_json=$(jq '.' "$history_file")
     local selected_positions selected_indexes
     selected_positions="$(jq "$selection_expression" <<<"$history_json")" || {
