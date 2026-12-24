@@ -186,46 +186,79 @@ sub build_relaxed_line_tokens {
 # Match tokens against one content line, returning the end byte offset on success.
 # An undef return means the remaining tokens do not match from this content position.
 # Unicode tokens may have several spellings, and space tokens may consume
-# several lengths, so recurse and backtrack when a later token cannot match.
+# several lengths, so the matcher must backtrack when a later token cannot match.
+# Use an explicit stack instead of Perl recursion: ordinary long lines can have
+# hundreds or thousands of tokens and should not trigger Perl's deep-recursion warning.
 # Memoizing failed token/offset pairs avoids repeating unsuccessful searches.
 sub match_relaxed_tokens {
     my ($content, $pos, $line_end, $tokens, $token_index, $failed) = @_;
-    return $pos if $token_index >= @$tokens;
+    my @stack = ({
+	token_index => $token_index,
+	pos => $pos,
+	initialized => 0,
+    });
 
-    my $key = "$token_index:$pos";
-    return undef if $failed->{$key};
-    my $token = $tokens->[$token_index];
-    if (ref($token) eq 'HASH') {
-	# Boundary whitespace is variable. Try the longest span first, then
-	# back off if matching the rest of the line requires less whitespace.
-	my $token_type = $token->{type};
-	return undef if $token_type ne 'start_space' && $token_type ne 'end_space';
-	my $space_end = $pos;
-	while ($space_end < $line_end &&
-	       substr($content, $space_end, 1) =~ /[ \t]/) {
-	    $space_end++;
+    while (@stack) {
+	my $frame = $stack[-1];
+	my $current_index = $frame->{token_index};
+	my $current_pos = $frame->{pos};
+	return $current_pos if $current_index >= @$tokens;
+
+	my $key = "$current_index:$current_pos";
+	if ($failed->{$key}) {
+	    pop @stack;
+	    next;
 	}
-	# Try the longest whitespace span first, backing off if later tokens fail.
-	for (my $candidate = $space_end; $candidate >= $pos; $candidate--) {
-	    my $end = &match_relaxed_tokens(
-		$content, $candidate, $line_end,
-		$tokens, $token_index + 1, $failed);
-	    return $end if defined $end;
+
+	if (!$frame->{initialized}) {
+	    my $token = $tokens->[$current_index];
+	    my @candidates;
+	    if (ref($token) eq 'HASH') {
+		my $token_type = $token->{type};
+		if ($token_type ne 'start_space' && $token_type ne 'end_space') {
+		    $failed->{$key} = 1;
+		    pop @stack;
+		    next;
+		}
+
+		# Boundary whitespace is variable. Try the longest span first,
+		# then back off if later tokens need fewer spaces or tabs.
+		my $space_end = $current_pos;
+		while ($space_end < $line_end &&
+		       substr($content, $space_end, 1) =~ /[ \t]/) {
+		    $space_end++;
+		}
+		@candidates = reverse $current_pos .. $space_end;
+	    } else {
+		# Literal and Unicode tokens provide ordered acceptable byte spellings.
+		# Preserve that order while exploring alternatives and backtracking.
+		for my $variant (@$token) {
+		    my $variant_length = length($variant);
+		    next if $current_pos + $variant_length > $line_end;
+		    next if substr($content, $current_pos, $variant_length) ne $variant;
+		    push @candidates, $current_pos + $variant_length;
+		}
+	    }
+	    $frame->{candidates} = \@candidates;
+	    $frame->{next_candidate} = 0;
+	    $frame->{initialized} = 1;
 	}
-    } else {
-	# This token is literal or a Unicode token with equivalent byte forms.
-	# Try each spelling; recursion handles cases where a later token fails.
-	for my $variant (@$token) {
-	    my $variant_length = length($variant);
-	    next if $pos + $variant_length > $line_end;
-	    next if substr($content, $pos, $variant_length) ne $variant;
-	    my $end = &match_relaxed_tokens(
-		$content, $pos + $variant_length, $line_end,
-		$tokens, $token_index + 1, $failed);
-	    return $end if defined $end;
+
+	if ($frame->{next_candidate} >= @{$frame->{candidates}}) {
+	    $failed->{$key} = 1;
+	    pop @stack;
+	    next;
 	}
+
+	my $candidate_pos = $frame->{candidates}->[$frame->{next_candidate}++];
+	my $next_key = ($current_index + 1) . ":$candidate_pos";
+	next if $failed->{$next_key};
+	push @stack, {
+	    token_index => $current_index + 1,
+	    pos => $candidate_pos,
+	    initialized => 0,
+	};
     }
-    $failed->{$key} = 1;
     return undef;
 }
 

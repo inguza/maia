@@ -178,6 +178,19 @@ run_change_case relaxed_indent_and_trailing_spaces \
 run_change_case relaxed_multiple_lines \
     $'before\n\tfirst line  \n    second line\nafter\n' \
     $'first line\nsecond line' $'new first\nnew second'
+
+# Exercise a long relaxed line with thousands of literal tokens. Different
+# leading indentation prevents the exact-match path from bypassing the parser;
+# the short replacement keeps the captured test output readable.
+printf -v long_match '%*s' 8192 ''
+long_match=${long_match// /x}
+long_source=$'before\n  '
+long_source+="${long_match}"
+long_source+=$'\nafter\n'
+long_old="    ${long_match}"
+run_change_case relaxed_long_line_many_tokens \
+    "$long_source" "$long_old" 'changed'
+
 run_change_case relaxed_old_trailing_newline_not_eof \
     $'one\nnext\n' $' one \n' $'first\n'
 run_change_case relaxed_old_trailing_newline_at_eof \
