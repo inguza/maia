@@ -37,6 +37,10 @@ OPTIONS
   --continue
     Used to continue tool loops.
 
+  --hide-user-message
+    Let the user message be hidden in the history. The following messages are not
+    hidden.
+
   --no-files
     Do not include workspace files context in the request.
 

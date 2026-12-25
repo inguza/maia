@@ -1610,7 +1610,7 @@ handle_history_command() {
 	    . "$MAIA_CORE_LIB_DIR/send.sh"
 	    local request summary status
 	    request="$(prompt_for_scope "session" "summarize")"
-	    summary="$(handle_send_command --history-context-file "$context_file" --no-files --no-tools --no-skills "$request")"
+	    summary="$(handle_send_command --history-context-file "$context_file" --hide-user-message --no-files --no-tools --no-skills "$request")"
 	    status=$?
 	    rm -f "$context_file"
 	    if [[ $status -eq 0 ]]; then

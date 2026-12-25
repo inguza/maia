@@ -50,6 +50,10 @@ OPTIONS
   --continue
     Used to continue tool loops.
 
+  --hide-user-message
+    Let the user message be hidden in the history. The following messages are not
+    hidden.
+
   --no-files
     Do not include workspace files context in the request.
 
@@ -611,6 +615,7 @@ handle_send_command() {
     local no_tasks=false
     local exclude_retained_history=false
     local history_context_file=""
+    local hide_outbox_user_message=false
     init_tool_search_dirs "session"
 
     local dry_run=false
@@ -667,6 +672,9 @@ handle_send_command() {
                 shift
                 [[ -n "$1" ]] || die "--history-context-file requires a file path."
                 history_context_file="$1"
+                ;;
+            --hide-user-message)
+                hide_outbox_user_message=true
                 ;;
             --file-handling-mode|--file-handling)
                 shift
@@ -1256,7 +1264,8 @@ handle_send_command() {
 	    # Append user message with timestamp to history
 	    history_append_entries "$history_file" \
 				  --arg txt "$outbox_content" --arg ts "$timestamp" --arg id "$usershaid" \
-	       '[{role:"user",timestamp:$ts,id:$id,content:$txt}]'
+				  --argjson hide "$hide_outbox_user_message" \
+	       '[{role:"user",timestamp:$ts,id:$id,content:$txt} + (if $hide then {hidden:true} else {} end)]'
 
 	    # Clear outbox after sending
 	    : > "$outbox_file"
