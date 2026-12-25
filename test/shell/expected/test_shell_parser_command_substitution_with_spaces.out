@@ -1,3 +1,0 @@
-status: 0
-  [command]
-  ["$(someothercommand with args)"]
