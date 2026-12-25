@@ -25,7 +25,7 @@
    jq                               -                (<MAIA_ROOT>/lib/maia/config/exec-jq.txt)
    net-request-ssl                  network          (<MAIA_ROOT>/lib/maia/config/exec-net-request.txt)
    net-request-tcp                  network          (<MAIA_ROOT>/lib/maia/config/exec-net-request.txt)
-   pandoc                           -                (<MAIA_ROOT>/lib/maia/config/exec-pandoc.txt)
+!  pandoc                           -                (<MAIA_ROOT>/lib/maia/config/exec-pandoc.txt)
    util-cat                         -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-date                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-diff                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
