@@ -1105,3 +1105,335 @@ handle_file_command() {
             ;;
     esac
 }
+# Parse a numeric file line-range selector (N, N-M, N-, or -M).
+# A start of 0 means the first line; an end of 0 means end of file.
+# Sets FILE_RANGE_START and FILE_RANGE_END; an empty end means unbounded.
+parse_file_line_range() {
+    local raw="$1"
+    local start end
+    if [[ "$raw" =~ ^-([0-9]+)$ ]]; then
+        start=1
+        end=$((10#${BASH_REMATCH[1]}))
+        FILE_RANGE_START=$start
+        if (( end == 0 )); then
+            FILE_RANGE_END=""
+        else
+            FILE_RANGE_END=$end
+        fi
+        return 0
+    elif [[ "$raw" =~ ^([0-9]+)$ ]]; then
+        start=$((10#${BASH_REMATCH[1]}))
+        (( start == 0 )) && start=1
+        FILE_RANGE_START=$start
+        FILE_RANGE_END=$start
+        return 0
+    elif [[ "$raw" =~ ^([0-9]+)-([0-9]*)$ ]]; then
+        start=$((10#${BASH_REMATCH[1]}))
+        (( start == 0 )) && start=1
+        FILE_RANGE_START=$start
+        if [[ -n "${BASH_REMATCH[2]}" ]]; then
+            end=$((10#${BASH_REMATCH[2]}))
+            if (( end == 0 )); then
+                FILE_RANGE_END=""
+            else
+                FILE_RANGE_END=$end
+            fi
+        else
+            FILE_RANGE_END=""
+        fi
+        [[ -z "$FILE_RANGE_END" || $FILE_RANGE_END -ge $FILE_RANGE_START ]] || return 1
+        return 0
+    fi
+    return 1
+}
+
+# Canonicalize line selectors when remembering files: ranges covering the
+# whole file have no selector; a start of 0 becomes 1 and an end of 0 is open.
+normalize_file_line_spec() {
+    local spec="$1"
+    local filepart="${spec%%|*}"
+    local filter=""
+    [[ "$spec" == *'|'* ]] && filter="|${spec#*|}"
+    [[ "$filepart" == *:* ]] || { printf '%s' "$spec"; return; }
+
+    local filepath="${filepart%%:*}"
+    local selector="${filepart#*:}"
+    if parse_file_line_range "$selector"; then
+        local normalized
+        if [[ "$selector" == *-* ]]; then
+            normalized="$FILE_RANGE_START-"
+            [[ -n "$FILE_RANGE_END" ]] && normalized+="$FILE_RANGE_END"
+            if [[ "$normalized" == "1-" ]]; then
+                printf '%s%s' "$filepath" "$filter"
+            else
+                printf '%s:%s%s' "$filepath" "$normalized" "$filter"
+            fi
+        else
+            printf '%s:%s%s' "$filepath" "$FILE_RANGE_START" "$filter"
+        fi
+    else
+        printf '%s' "$spec"
+    fi
+}
+
+add_file_to_fileset_file() {
+    local rel_path="$1"
+    local fs="$2"
+    local fs_basename=$(basename "$fs" .fileset)
+    rel_path="$(normalize_file_line_spec "$rel_path")"
+    if [[ -z "$rel_path" ]]; then
+	warn "Will not add an empty filename to fileset '$fs_basename'."
+	return
+    fi
+    ensure_file_exists "$fs"
+
+    # Compare only local file paths and line selectors for the same file and
+    # filter. Other selectors (such as function names) retain exact-match
+    # behavior, and entries with different |filters are deliberately separate.
+    local incoming_filepart="${rel_path%%|*}"
+    local incoming_filter=""
+    [[ "$rel_path" == *'|'* ]] && incoming_filter="${rel_path#*|}"
+    local incoming_file="${incoming_filepart%%:*}"
+    local incoming_range=""
+    local incoming_full=false
+    [[ "$incoming_filepart" == *:* ]] && incoming_range="${incoming_filepart#*:}"
+    local incoming_start="" incoming_end=""
+    local comparable=false
+    if [[ -z "$incoming_range" && "$incoming_filepart" != *:* ]]; then
+        incoming_full=true
+    elif [[ -n "$incoming_range" ]] && parse_file_line_range "$incoming_range"; then
+        incoming_start=$FILE_RANGE_START
+        incoming_end=$FILE_RANGE_END
+        comparable=true
+    fi
+
+    # A bounded range starting at line 1 that reaches the physical end of the
+    # file is the same selection as an unqualified path. Paths in filesets are
+    # relative to the workspace root, not necessarily the caller's CWD.
+    local workspace_root="$(resolve_workspace_root)" file_line_count=""
+    if [[ "$comparable" == true && "$incoming_start" == 1 && -n "$incoming_end" && -n "$workspace_root" && -f "$workspace_root/$incoming_file" ]]; then
+        file_line_count="$(awk 'END { print NR + 0 }' "$workspace_root/$incoming_file")"
+        if (( incoming_end >= file_line_count )); then
+            incoming_full=true
+            comparable=false
+            rel_path="${incoming_file}${incoming_filter:+|$incoming_filter}"
+        fi
+    fi
+
+    local line existing_filepart existing_filter existing_file existing_range
+    local existing_start existing_end
+
+    # A bare path denotes the whole file. Keep one such entry and remove
+    # redundant numeric line ranges for the same path and filter. Do not touch
+    # non-numeric selectors or entries with a different filter.
+    if [[ "$incoming_full" == true ]]; then
+        local has_full=false removed_ranges=0 kept_full=false tmp
+        tmp="$(mktemp)"
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            if line_is_comment "$line"; then
+                printf '%s\n' "$line" >> "$tmp"
+                continue
+            fi
+            # Keep disabled entries for the file-specific add logic to handle.
+            # This shared helper only compacts enabled file selections.
+            local existing_value="$line"
+            existing_filepart="${existing_value%%|*}"
+            existing_filter=""
+            [[ "$existing_value" == *'|'* ]] && existing_filter="${existing_value#*|}"
+            existing_file="${existing_filepart%%:*}"
+            if [[ "$existing_file" == "$incoming_file" && "$existing_filter" == "$incoming_filter" ]]; then
+                if [[ "$existing_filepart" == "$incoming_file" ]]; then
+                    has_full=true
+                    if [[ "$kept_full" == false ]]; then
+                        printf '%s\n' "$rel_path" >> "$tmp"
+                        kept_full=true
+                    fi
+                    continue
+                elif [[ "$existing_filepart" == *:* ]]; then
+                    existing_range="${existing_filepart#*:}"
+                    if parse_file_line_range "$existing_range"; then
+                        ((removed_ranges += 1))
+                        continue
+                    fi
+                fi
+            fi
+            printf '%s\n' "$line" >> "$tmp"
+        done < "$fs"
+        if [[ "$kept_full" == false ]]; then
+            printf '%s\n' "$rel_path" >> "$tmp"
+        fi
+        if [[ "$has_full" == true || $removed_ranges -gt 0 ]]; then
+            mv "$tmp" "$fs"
+            if [[ "$has_full" == true ]]; then
+                notice "'$rel_path' already covers the selection in fileset '$fs_basename'"
+            else
+                info "Added whole-file entry '$rel_path' and removed redundant ranges from fileset '$fs_basename'"
+            fi
+        else
+            mv "$tmp" "$fs"
+            info "'$rel_path' appended to fileset '$fs_basename'"
+        fi
+        return
+    fi
+
+    # For a numeric range, an existing whole-file entry subsumes it. Also
+    # compact any stale numeric ranges beside that whole-file entry.
+    if [[ "$comparable" == true ]]; then
+        local has_full=false
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            existing_filepart="${line%%|*}"
+            existing_filter=""
+            [[ "$line" == *'|'* ]] && existing_filter="${line#*|}"
+            if [[ "${existing_filepart%%:*}" == "$incoming_file" && "$existing_filter" == "$incoming_filter" && "$existing_filepart" == "$incoming_file" ]]; then
+                has_full=true
+                break
+            fi
+        done < "$fs"
+        if [[ "$has_full" == true ]]; then
+            local removed_ranges=0 kept_full=false tmp
+            tmp="$(mktemp)"
+            while IFS= read -r line || [[ -n "$line" ]]; do
+                line="$(strip_cr "$line")"
+                existing_filepart="${line%%|*}"
+                existing_filter=""
+                [[ "$line" == *'|'* ]] && existing_filter="${line#*|}"
+                existing_file="${existing_filepart%%:*}"
+                if [[ "$existing_file" == "$incoming_file" && "$existing_filter" == "$incoming_filter" ]]; then
+                    if [[ "$existing_filepart" == "$incoming_file" ]]; then
+                        if [[ "$kept_full" == false ]]; then
+                            printf '%s\n' "${incoming_file}${incoming_filter:+|$incoming_filter}" >> "$tmp"
+                            kept_full=true
+                        fi
+                        continue
+                    elif [[ "$existing_filepart" == *:* ]]; then
+                        existing_range="${existing_filepart#*:}"
+                        if parse_file_line_range "$existing_range"; then
+                            ((removed_ranges += 1))
+                            continue
+                        fi
+                    fi
+                fi
+                printf '%s\n' "$line" >> "$tmp"
+            done < "$fs"
+            if (( removed_ranges > 0 )); then
+                mv "$tmp" "$fs"
+            else
+                rm -f "$tmp"
+            fi
+            notice "Whole-file entry for '$incoming_file' already covers '$rel_path' in fileset '$fs_basename'"
+            return
+        fi
+    fi
+
+    # Non-numeric selectors retain exact-match behavior.
+    if [[ "$comparable" != true ]]; then
+        if grep -Fxq "$rel_path" "$fs"; then
+            notice "'$rel_path' already in fileset '$fs_basename'"
+            return
+        fi
+        echo "$rel_path" >> "$fs"
+        info "'$rel_path' appended to fileset '$fs_basename'"
+        return
+    fi
+
+    local overlaps=0 absorbed=0 first_overlap="" merged_start="$incoming_start" merged_end="$incoming_end"
+    local -A merged_lines=()
+    # Merge overlapping or directly adjacent inclusive ranges. Re-scan after
+    # every expansion so a newly joined range can connect to another entry.
+    local changed=true
+    while [[ "$changed" == true ]]; do
+        changed=false
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            [[ -z "$line" || -v merged_lines["$line"] ]] && continue
+            existing_filepart="${line%%|*}"
+            existing_filter=""
+            [[ "$line" == *'|'* ]] && existing_filter="${line#*|}"
+            existing_file="${existing_filepart%%:*}"
+            [[ "$existing_file" == "$incoming_file" && "$existing_filter" == "$incoming_filter" ]] || continue
+            [[ "$existing_filepart" == *:* ]] || continue
+            existing_range="${existing_filepart#*:}"
+            parse_file_line_range "$existing_range" || continue
+            existing_start=$FILE_RANGE_START
+            existing_end=$FILE_RANGE_END
+
+            # Adjacent inclusive ranges have no gap: 1-4 joins 5-8.
+            if [[ -n "$existing_end" ]] && (( existing_end + 1 < merged_start )); then
+                continue
+            fi
+            if [[ -n "$merged_end" ]] && (( merged_end + 1 < existing_start )); then
+                continue
+            fi
+
+            merged_lines["$line"]=1
+            ((overlaps += 1))
+            ((absorbed += 1))
+            [[ -n "$first_overlap" ]] || first_overlap="$line"
+            if (( existing_start < merged_start )); then
+                merged_start=$existing_start
+            fi
+            if [[ -z "$existing_end" || -z "$merged_end" ]]; then
+                merged_end=""
+            elif (( existing_end > merged_end )); then
+                merged_end=$existing_end
+            fi
+            changed=true
+        done < "$fs"
+    done
+
+    if (( overlaps > 0 )); then
+        local merged_spec
+        if [[ "$merged_start" == 1 && -z "$merged_end" ]]; then
+            merged_spec="${incoming_file}${incoming_filter:+|$incoming_filter}"
+        else
+            merged_spec="${incoming_file}:${merged_start}-${merged_end}"
+            [[ -n "$incoming_filter" ]] && merged_spec+="|$incoming_filter"
+            if [[ "$merged_start" == 1 && -n "$merged_end" && -n "$file_line_count" ]] && (( merged_end >= file_line_count )); then
+                merged_spec="${incoming_file}${incoming_filter:+|$incoming_filter}"
+            fi
+        fi
+
+        # If the existing canonical entry already covers this range, avoid a
+        # needless rewrite; otherwise replace all absorbed entries by the union.
+        if (( absorbed == 1 )) && [[ "$merged_spec" == "$first_overlap" ]]; then
+            notice "Range '$rel_path' is already covered in fileset '$fs_basename'"
+            return
+        fi
+
+        local tmp="$(mktemp)" inserted=false
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            line="$(strip_cr "$line")"
+            if [[ -v merged_lines["$line"] ]]; then
+                if [[ "$inserted" == false ]]; then
+                    printf '%s\n' "$merged_spec" >> "$tmp"
+                    inserted=true
+                fi
+            elif [[ "$merged_spec" != *:* && "$line" != "${incoming_file}${incoming_filter:+|$incoming_filter}" ]]; then
+                # A union that reaches the end of the file is a whole-file
+                # entry; discard all same-filter numeric ranges, even ranges
+                # beyond EOF that could not contribute to the union.
+                existing_filepart="${line%%|*}"
+                existing_filter=""
+                [[ "$line" == *'|'* ]] && existing_filter="${line#*|}"
+                if [[ "${existing_filepart%%:*}" == "$incoming_file" && "$existing_filter" == "$incoming_filter" && "$existing_filepart" == *:* ]]; then
+                    existing_range="${existing_filepart#*:}"
+                    if parse_file_line_range "$existing_range"; then
+                        continue
+                    fi
+                fi
+                printf '%s\n' "$line" >> "$tmp"
+            else
+                printf '%s\n' "$line" >> "$tmp"
+            fi
+        done < "$fs"
+        mv "$tmp" "$fs"
+        info "Merged range to '$merged_spec' in fileset '$fs_basename'"
+        return
+    fi
+
+    echo "$rel_path" >> "$fs"
+    info "'$rel_path' appended to fileset '$fs_basename'"
+}
+
