@@ -913,9 +913,16 @@ add_file_to_fileset_file() {
         tmp="$(mktemp)"
         while IFS= read -r line || [[ -n "$line" ]]; do
             line="$(strip_cr "$line")"
-            existing_filepart="${line%%|*}"
+            if line_is_comment "$line"; then
+                printf '%s\n' "$line" >> "$tmp"
+                continue
+            fi
+            # Keep disabled entries for the file-specific add logic to handle.
+            # This shared helper only compacts enabled file selections.
+            local existing_value="$line"
+            existing_filepart="${existing_value%%|*}"
             existing_filter=""
-            [[ "$line" == *'|'* ]] && existing_filter="${line#*|}"
+            [[ "$existing_value" == *'|'* ]] && existing_filter="${existing_value#*|}"
             existing_file="${existing_filepart%%:*}"
             if [[ "$existing_file" == "$incoming_file" && "$existing_filter" == "$incoming_filter" ]]; then
                 if [[ "$existing_filepart" == "$incoming_file" ]]; then

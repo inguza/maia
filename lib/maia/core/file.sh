@@ -243,6 +243,52 @@ forget_entries() {
     fi
 }
 
+# A whole-file add supersedes disabled numeric line ranges for the same path
+# and filter. This is fileset-file behavior, so keep it in the file command
+# rather than the shared fileset text helper.
+fileset_remove_disabled_numeric_ranges_for_whole_file() {
+    local rel_path="$1" fs="$2"
+    local filepart="${rel_path%%|*}" filter=""
+    if [[ "$rel_path" == *'|'* ]]; then
+        filter="${rel_path#*|}"
+    fi
+    # A colon means this is a selector, not a whole-file entry.
+    if [[ "$filepart" == *:* ]]; then
+        return 0
+    fi
+
+    local incoming_file="$filepart"
+    local line value existing_filepart existing_filter existing_range
+    local tmp removed=false
+    tmp="$(mktemp)" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="$(strip_cr "$line")"
+        if line_is_disabled "$line"; then
+            value="$(line_entry_value "$line")"
+            existing_filepart="${value%%|*}"
+            existing_filter=""
+            if [[ "$value" == *'|'* ]]; then
+                existing_filter="${value#*|}"
+            fi
+            if [[ "$existing_filepart" == "$incoming_file"* ]]; then
+                existing_range="${existing_filepart#*:}"
+                if [[ "$existing_filepart" == "$incoming_file":* && "$existing_filter" == "$filter" ]] && parse_file_line_range "$existing_range"; then
+                    removed=true
+                    continue
+                fi
+            fi
+        fi
+        printf '%s\n' "$line" >> "$tmp" || { rm -f -- "$tmp"; return 1; }
+    done < "$fs"
+
+    if [[ "$removed" == true ]]; then
+        chmod --reference="$fs" "$tmp" || { rm -f -- "$tmp"; return 1; }
+        mv -f -- "$tmp" "$fs" || { rm -f -- "$tmp"; return 1; }
+    else
+        rm -f -- "$tmp"
+    fi
+}
+
 find_filesets() {
     local ws_dir="$1"
     find "$ws_dir" -maxdepth 1 -name '*.fileset' -exec basename {} \; | sed 's/\.fileset$//'
@@ -994,6 +1040,9 @@ handle_file_command() {
 			info "Read only fileset $fs, skipping update."
 			continue
 		    fi
+                    if [[ "$disabled_entry" == false ]]; then
+                        fileset_remove_disabled_numeric_ranges_for_whole_file "$rel_path" "$fs" || die "Unable to update fileset '$fs'."
+                    fi
                     if fileset_set_entry_state "$rel_path" "$fs"; then
                         continue
                     else

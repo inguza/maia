@@ -69,6 +69,14 @@ run_file_cmd "file_list_after_remember_y2_all_t2" --filesets t2 list
 run_file_cmd "file_list_after_remember_y2_all_t3" --filesets t3 list
 run_file_cmd "file_list_after_remember_y2_all_all" --all list
 
+# Adding a whole file removes disabled line ranges that the whole-file entry absorbs.
+printf 'foobar\n' > foobar.txt
+$MAIA fileset create t4 > /dev/null 2>&1
+run_file_cmd "add_disabled_foobar_ranges" --no-hooks --filesets t4 add '! foobar.txt:1-10' '! foobar.txt:50-60'
+run_file_cmd "list_disabled_foobar_ranges" --filesets t4 --raw list
+run_file_cmd "add_whole_foobar" --no-hooks --filesets t4 add foobar.txt
+run_file_cmd "list_after_add_whole_foobar" --filesets t4 --raw list
+
 # Cleanup
 cleanup_maia_home
 common_cleanup_output_dir
