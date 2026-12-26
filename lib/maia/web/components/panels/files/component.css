@@ -2,6 +2,7 @@
 .known-files-header { align-items: center; display: flex; justify-content: space-between; }
 .known-files-header h2 { font-size: 1rem; margin: 0; }
 .known-files-header button, .known-files-add button { margin: 0; padding: .35rem .6rem; }
+.known-files-add button { flex: 0 0 2rem; min-width: 0; padding: .35rem .2rem; }
 .known-files-add { box-sizing: border-box; display: flex; gap: .5rem; margin: .6rem 0 .25rem; max-width: 100%; min-width: 0; position: relative; width: 100%; }
 .known-files-actions { margin: .25rem 0 .6rem; }
 .known-files-actions button { margin: 0; padding: .35rem .6rem; }
