@@ -27,7 +27,7 @@ touch "$XMAIA_HOME/file-to-see.txt"
 export MAIA_SESSION=default
 
 capture_change() {
-    cat "${TEST_ROOT}/various_tools/output/test_tool_${1}.capture" | grep "Change ID:" | sed 's/Change ID:[[:space:]]//;'
+    grep "Change ID:" "${OUTPUT_DIR}/test_tool_${1}.capture" | sed 's/Change ID:[[:space:]]//;'
 }
 
 run_tool_cmd() {
@@ -38,8 +38,8 @@ run_tool_cmd() {
 
 run_command_cmd() {
     local test_id="$1"
-    shift 1
-    run_and_check "test_command_${test_id}" $MAIA tool run command-exec "$(jq -cn --args '{command: $ARGS.positional}' -- "$@")"
+    local command_line="$2"
+    run_and_check "test_command_${test_id}" $MAIA tool run command-exec "$(jq -cn --arg command "$command_line" '{command: $command}')"
 }
 
 # Helper to run a session command and check output
@@ -66,15 +66,15 @@ run_change_cmd() {
 run_approve_cmd "approve_echo" --type exec replace "core-echo"
 run_approve_cmd "approve_list_echo" list
 
-run_command_cmd "echo_x" echo x
-run_command_cmd "echo_d_x" echo '$(echo x)'
-run_command_cmd "else_x" anything xx
+run_command_cmd "echo_x" "echo x"
+run_command_cmd "echo_d_x" 'echo '\''$(echo x)'\'''
+run_command_cmd "else_x" "anything xx"
 
 run_approve_cmd "approve_all_no_write" --type exec replace "*"
 run_approve_cmd "approve_list_all_no_write" list
 # Does not work since it changes every single time
 #run_command_cmd "date" date
-run_command_cmd "date_s" date +somestring
+run_command_cmd "date_s" "date +somestring"
 # will give new date every day
 
 echo "aaaa" > "$XMAIA_HOME/file-to-see.txt"
@@ -90,8 +90,8 @@ echo "caab" >> "$XMAIA_HOME/file-to-see.txt"
 echo "caac" >> "$XMAIA_HOME/file-to-see.txt"
 echo "caad" >> "$XMAIA_HOME/file-to-see.txt"
 
-run_command_cmd "grep-n-a-b" grep -n -A 1 -B 1 "baab" *
-run_command_cmd "cat-dd-a" cat -- *
+run_command_cmd "grep-n-a-b" 'grep -n -A 1 -B 1 "baab" *'
+run_command_cmd "cat-dd-a" "cat -- *"
 
 run_approve_cmd "approve_all_write" --type exec replace "*:write"
 run_approve_cmd "approve_list_all_write" list

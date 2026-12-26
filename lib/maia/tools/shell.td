@@ -1,33 +1,32 @@
 [
   {
     "name":"shell-exec",
-    "description": "Execute bash shell commands. An execution proposal will be created. This tool cannot be used with the core-pipe tool.",
+    "description": "Execute a shell script on the host system. The script may contain multiple commands and lines. Execution may require approval (see pre-approved command list) and in such case a pending change is created instead. This tool cannot be used with the core-pipe tool.",
+    "effects": ["limited-exec"],
     "command": "shell-exec.sh",
     "inputSchema": {
       "type": "object",
       "properties": {
-        "commands": {
+        "script": {
           "type": "string",
-          "description": "Shell commands to execute, provided as a single shell script."
+          "description": "Script to execute."
         }
       },
-      "required": ["commands"],
+      "required": ["script"],
       "additionalProperties": false
     }
   },
   {
     "name": "command-exec",
-    "description":"Execute one approved external command directly from its argv. The command and all arguments are checked against execution approval rules before execution. If the invocation is not approved, a pending execution change is created instead.",
+    "description":"Execute a command. The command may require approval (see pre-approved command list) and in such case a pending execution change is created instead. May be used with the core-pipe tool if the command is pre-approved.",
     "effects": ["limited-exec"],
     "command": "command-exec.sh",
     "inputSchema": {
       "type": "object",
       "properties": {
         "command": {
-          "type": "array",
-          "items": {"type": "string"},
-          "minItems": 1,
-	  "description":"A non-empty flat argv array. The first element is the executable name; every remaining element is one argument. Spaces inside an element do not split it. Values such as `|` and `;` are ordinary arguments, not separators. Shell-style pathname glob expansion (*, ?, [...]) is applied independently to each argument before execution. It does not perform any other shell expansion or interpretation."
+          "type": "string",
+          "description":"The command string to execute. Pathname patterns (extglob) are expanded before execution. Any other character are ordinary argument characters, not operators."
         }
       },
       "required": ["command"],

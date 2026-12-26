@@ -27,7 +27,7 @@ touch "$XMAIA_HOME/file-to-see.txt"
 export MAIA_SESSION=default
 
 capture_change() {
-    cat "${TEST_ROOT}/various_commands_and_tools/output/test_tool_${1}.capture" | grep "Change ID:" | sed 's/Change ID:[[:space:]]//;'
+    grep "Change ID:" "${OUTPUT_DIR}/test_tool_${1}.capture" | sed 's/Change ID:[[:space:]]//;'
 }
 
 run_tool_cmd() {
@@ -38,8 +38,8 @@ run_tool_cmd() {
 
 run_command_cmd() {
     local test_id="$1"
-    shift 1
-    run_and_check "test_command_${test_id}" $MAIA tool run command-exec "$(jq -cn --args '{command: $ARGS.positional}' -- "$@")"
+    local command_line="$2"
+    run_and_check "test_command_${test_id}" $MAIA tool run command-exec "$(jq -cn --arg command "$command_line" '{command: $command}')"
 }
 
 # Helper to run a session command and check output
@@ -101,81 +101,93 @@ run_approve_cmd "approve_file_testsetup" replace \
 		"dir-mixed/den.txt:deny"
 
 # grep
-run_command_cmd "grep-r" grep -R ""
-run_command_cmd "grep-r-dot" grep -R "" .
-run_command_cmd "grep-n-w-ee" grep "" dir-writable/ee.txt
-run_command_cmd "grep-n-w-ee-w" grep "" dir-writable/*.txt
-run_command_cmd "grep-n-w-ee2-w" grep "" dir-writable2/*
-run_command_cmd "grep-n-d-aa" grep "" dir-denied/aa.txt
-run_command_cmd "grep-n-d-aa-w" grep "" dir-denied/*
-run_command_cmd "grep-n-d-aa2-w" grep "" dir-denied2/*
-run_command_cmd "grep-n-d-den-w" grep "" dir-mixed/*
-run_command_cmd "grep-n-d-den" grep "" dir-mixed/den.txt
-run_command_cmd "grep-n-d-all" grep "" dir-mixed/all.txt
+run_command_cmd "grep-r" 'grep -R ""'
+run_command_cmd "grep-r-dot" 'grep -R "" .'
+run_command_cmd "grep-n-w-ee" 'grep "" dir-writable/ee.txt'
+run_change_cmd "change-list-after-grep-n-w-ee" list --all
+run_command_cmd "grep-n-w-ee-w" 'grep "" dir-writable/*.txt'
+run_change_cmd "change-list-after-grep-n-w-ee-w" list --all
+run_command_cmd "grep-n-w-ee2-w" 'grep "" dir-writable2/*'
+run_change_cmd "change-list-after-grep-n-w-ee2-w" list --all
+run_change_cmd "change-delete-pre-grep-div-denied-1" delete --all
+run_command_cmd "grep-n-d-aa" 'grep "" dir-denied/aa.txt'
+run_command_cmd "grep-n-d-aa-w" 'grep "" dir-denied/*'
+run_command_cmd "grep-n-d-aa2-w" 'grep "" dir-denied2/*'
+run_change_cmd "change-list-after-grep-div-denied-1" list --all
+run_change_cmd "change-delete-after-grep-div-denied-1" delete --all
+run_command_cmd "grep-n-d-den-w" 'grep "" dir-mixed/*'
+run_change_cmd "change-list-after-grep-n-d-den-w" list --all
+run_command_cmd "grep-n-d-den" 'grep "" dir-mixed/den.txt'
+run_change_cmd "change-list-after-grep-n-d-den" list --all
+run_command_cmd "grep-n-d-all" 'grep "" dir-mixed/all.txt'
+run_change_cmd "change-list-after-various-grep-1" list --all
+run_change_cmd "change-delete-after-various-grep-1" delete --all
 # ls
-run_command_cmd "ls" ls
-run_command_cmd "ls-dot" ls .
-run_command_cmd "ls-w" ls *
-run_command_cmd "ls-writable" ls dir-writable
-run_command_cmd "ls-writable-w" ls dir-writable/*
-run_command_cmd "ls-denied" ls dir-denied
-run_command_cmd "ls-denied-w" ls dir-denied/*
-run_command_cmd "ls-propose" ls dir-propose
-run_command_cmd "ls-propose-w" ls dir-propose/*
-run_command_cmd "ls-readonly" ls dir-readonly
-run_command_cmd "ls-readonly-w" ls dir-readonly/*
-run_command_cmd "ls-mixed" ls dir-mixed
-run_command_cmd "ls-mixed-w" ls dir-mixed/*
-run_command_cmd "ls-missing" ls dir-xx
-run_command_cmd "ls-missing-w1" ls dir-xx/*
-run_command_cmd "ls-missing-w2" ls dir-empty/*
+run_command_cmd "ls" 'ls'
+run_command_cmd "ls-dot" 'ls .'
+run_command_cmd "ls-w" 'ls *'
+run_command_cmd "ls-writable" 'ls dir-writable'
+run_command_cmd "ls-writable-w" 'ls dir-writable/*'
+run_command_cmd "ls-denied" 'ls dir-denied'
+run_command_cmd "ls-denied-w" 'ls dir-denied/*'
+run_command_cmd "ls-propose" 'ls dir-propose'
+run_command_cmd "ls-propose-w" 'ls dir-propose/*'
+run_command_cmd "ls-readonly" 'ls dir-readonly'
+run_command_cmd "ls-readonly-w" 'ls dir-readonly/*'
+run_command_cmd "ls-mixed" 'ls dir-mixed'
+run_command_cmd "ls-mixed-w" 'ls dir-mixed/*'
+run_command_cmd "ls-missing" 'ls dir-xx'
+run_command_cmd "ls-missing-w1" 'ls dir-xx/*'
+run_command_cmd "ls-missing-w2" 'ls dir-empty/*'
+run_change_cmd "ls-after-various-ls-1" delete --all
 # cat
-run_command_cmd "cat-readonly-w" cat dir-readonly/*
-run_command_cmd "cat-mixed-w" cat dir-mixed/*
-run_command_cmd "cat-denied-w" cat dir-denied/*
+run_command_cmd "cat-readonly-w" 'cat dir-readonly/*'
+run_command_cmd "cat-mixed-w" 'cat dir-mixed/*'
+run_command_cmd "cat-denied-w" 'cat dir-denied/*'
+run_change_cmd "cat-after-various-1" change delete --all
 # find
-run_command_cmd "find" find
-run_command_cmd "find-mixed" find dir-mixed
-run_command_cmd "find-mixeds" find dir-mixed/
-run_command_cmd "find-mixed-w" find dir-mixed/*
-run_command_cmd "find-denied" find dir-denied
-run_command_cmd "find-denieds" find dir-denied/
-run_command_cmd "find-denied-w" find dir-denied/*
+run_command_cmd "find" 'find'
+run_command_cmd "find-mixed" 'find dir-mixed'
+run_command_cmd "find-mixeds" 'find dir-mixed/'
+run_command_cmd "find-mixed-w" 'find dir-mixed/*'
+run_command_cmd "find-denied" 'find dir-denied'
+run_command_cmd "find-denieds" 'find dir-denied/'
+run_command_cmd "find-denied-w" 'find dir-denied/*'
+run_change_cmd "find-after-various-1" change delete --all
 # write
 run_tool_cmd "file-write-1-1" "file-write" '{"path": "dir-writable/1.txt","content":"First write content 1\n"}'
 run_change_cmd "change-list-after-file-write-1-1" list --all
-run_command_cmd "ls-writable-after-file-write-1-1" ls dir-writable
+run_command_cmd "ls-writable-after-file-write-1-1" 'ls dir-writable'
 
 run_tool_cmd "file-change-1-2" "file-change" '{"path": "dir-writable/1.txt","changes":[{"existing":"First write content 1\n","replacement":"Rewritten content 1\n"}]}'
 run_change_cmd "change-list-after-file-change-1-2" list --all
-run_command_cmd "ls-writable-after-file-change-1-2" ls dir-writable
+run_command_cmd "ls-writable-after-file-change-1-2" 'ls dir-writable'
 #C3=$(capture_change "file-change-1-3")
 
 run_tool_cmd "file-write-2-1" "file-write" '{"path": "dir-readonly/1.txt","content":"First write content 1\n"}'
 run_change_cmd "change-list-after-file-write-2-3" list --all
-run_command_cmd "ls-readonly-after-file-write-2-3" ls dir-readonly
+run_command_cmd "ls-readonly-after-file-write-2-3" 'ls dir-readonly'
 
 run_tool_cmd "file-write-3-1" "file-write" '{"path": "dir-denied/1.txt","content":"First write content 1\n"}'
 run_change_cmd "change-list-after-file-write-3-1" list --all
-run_command_cmd "ls-denied-after-file-write-3-1" ls dir-denied
+run_command_cmd "ls-denied-after-file-write-3-1" 'ls dir-denied'
 
 run_tool_cmd "file-write-4-1" "file-write" '{"path": "dir-propose/1.txt","content":"First write content 1\n"}'
 run_change_cmd "change-list-after-file-write-4-1" list --all
-run_command_cmd "ls-propose-after-file-write-4-1" ls dir-propose
+run_command_cmd "ls-propose-after-file-write-4-1" 'ls dir-propose'
 C4=$(capture_change "file-write-4-1")
 run_tool_cmd "maia-change-apply-4-2" "change-apply" '{"ids": ["'$C4'"]}'
 run_change_cmd "change-list-after-change-apply-4-2" list --all
-run_command_cmd "ls-propose-after-file-apply-4-2" ls dir-propose
+run_command_cmd "ls-propose-after-file-apply-4-2" 'ls dir-propose'
 
 run_tool_cmd "file-write-5-1" "file-write" '{"path": "1.txt","content":"First write content 1\n"}'
 run_change_cmd "change-list-after-file-write-5-1" list --all
-run_command_cmd "ls-propose-after-file-write-5-1" ls
+run_command_cmd "ls-propose-after-file-write-5-1" 'ls'
 C5=$(capture_change "file-write-5-1")
 run_tool_cmd "maia-change-apply-5-2" "change-apply" '{"ids": ["'$C5'"]}'
 run_change_cmd "change-list-after-change-apply-5-2" list --all
-run_command_cmd "ls-propose-after-file-write-5-2" ls dir-propose
-
-
+run_command_cmd "ls-propose-after-file-write-5-2" 'ls dir-propose'
+run_change_cmd "file-after-various-1" delete --all
 
 # Cleanup
 cleanup_maia_home

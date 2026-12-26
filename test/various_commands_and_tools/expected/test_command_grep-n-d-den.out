@@ -1,7 +1,5 @@
 ----------------- Tool output manual start ------------------------------------
-Tool exited with code 1.
-
-
-[WARNING] Access to dir-mixed/den.txt is denied.
-[ERROR] The command was not run because an argument is unsafe or a path argument is denied by file policy.
+[NOTICE] The requested command requires user approval. It has not been run.
+Change ID: <dateandtime>-db7e0358-1
+The user must review and approve or skip this command before it can be run.
 ----------------- Tool output manual end --------------------------------------

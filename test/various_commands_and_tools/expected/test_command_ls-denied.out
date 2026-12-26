@@ -3,5 +3,5 @@ Tool exited with code 1.
 
 
 [WARNING] Recursive access to dir-denied is denied.
-[ERROR] The command was not run because an argument is unsafe or a path argument is denied by file policy.
+[ERROR] Execution denied.
 ----------------- Tool output manual end --------------------------------------

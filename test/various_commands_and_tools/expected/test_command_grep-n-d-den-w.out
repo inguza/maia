@@ -1,4 +1,5 @@
 ----------------- Tool output manual start ------------------------------------
-[WARNING] Access to dir-mixed/den.txt is denied.
-All
+[NOTICE] The requested command requires user approval. It has not been run.
+Change ID: <dateandtime>-1b1c8318-1
+The user must review and approve or skip this command before it can be run.
 ----------------- Tool output manual end --------------------------------------

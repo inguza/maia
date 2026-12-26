@@ -1,9 +1,11 @@
 date [-d * --date=* -u --utc --universal] §*:define util-date
 grep [{E -E} {R -R} -F -G -i -v -w -x -c -s -n -a -I -A /[0-9]+/ -B /[0-9]+/] [--] §1 %*:f:define util-grep
+grep [{E -E} {R -R} -F -G -i -v -w -x -c -s -n -a -I -A /[0-9]+/ -B /[0-9]+/] [--] §1 {A .}:s:define util-grep
 # Keep find limited to its default, read-only traversal: path operands come before
 # find expressions in the wrapper, which this matcher cannot safely mark as paths.
 {R find} [{E -P}] %*:f [-daystart -d -depth -maxdepth /[0-9]+/ -mindepth /[0-9]+/ -xdev -amin /[0-9]+/ -anewer §1 -cmin /[0-9]+/ -cnewer §1 -ctime /[0-9]+/ -empty -executable -false -iname §1 -ipath §1 -mmin /[0-9]+/ -mtime /[0-9]+/ -name §1 -newer §1 -path §1 -perm §1 -readable -samefile §1 -size §1 -true -used /[0-9]+/ -writable -ls -print -print0 -printf §1 -prune -quit]:define util-find
-{R1 ls} [-B -l --time-style=long-iso -d -f -G -h -o -t -r -U -1] [--] {A .}:s %*:f:define util-ls
+{R1 ls} [-B -l --time-style=long-iso -d -f -G -h -o -t -r -U -1] [--] %*:f:define util-ls
+{R1 ls} [-B -l --time-style=long-iso -d -f -G -h -o -t -r -U -1] [--] {A .}:s:define util-ls
 sort [-n -s -v --show-nonprinting] [--] %*:f:define util-sort
 cat [--] %*:f:define util-cat
 head [-n /[0-9]+/] [--] %*:f:define util-head

@@ -1,6 +1,5 @@
 ----------------- Tool output manual start ------------------------------------
-[NOTICE] Direct execution was not possible due to security principles.
+[NOTICE] The requested command requires approval. It has not been run.
 Change ID: <dateandtime>-1df7f71d-1
-
-The requested commands are now represented by this pending change id.
+The user must review and approve or skip this command before it can be run.
 ----------------- Tool output manual end --------------------------------------

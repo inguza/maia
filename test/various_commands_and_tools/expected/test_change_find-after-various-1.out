@@ -1,0 +1,100 @@
+USAGE
+
+  maia change <command> [options] [ID…]
+
+Manage change suggestions and their application.
+
+COMMANDS
+
+  list|ls [list options ...]
+    List change suggestions, grouped by base ID.
+
+    List options are:
+     --pending
+     --applied
+     --skipped
+     --reverted
+     --finished
+     --failed
+     --running
+     --done
+     --all
+     --sub, --subs
+     --all-sessions
+
+  show [--raw] [<ID>]
+    Display metadata and change suggestions.
+
+  edit [--assign-path <path>] [<ID> [<ID>...]]
+    Edit change metadata, optionally reassign path.
+
+  apply [--dry-run] [--keep-history] [--update-history] [<ID> [<ID>...]]
+    Apply changes (patch files) for a change set.
+
+  revert [<ID> [<ID>...]]
+    Revert changes (patch files) for a change set.
+
+  run [<ID> [<ID>...]]
+    Apply cahges by running the shell commands.
+
+  do [<ID> [<ID>...]]
+    Do the proposed actions.
+
+  save <filename> <ID>
+
+  applied [--update-history] [<ID> [<ID>...]]
+    Mark a change status as applied.
+
+  pending [--update-history] [<ID> [<ID>...]]
+    Mark a change status as pending.
+
+  skipped [--update-history] [<ID> [<ID>...]]
+    Mark a change status as skipped.
+
+  running [--update-history] [<ID> [<ID>...]]
+    Mark a change status as running.
+
+  finished [--update-history] [<ID> [<ID>...]]
+    Mark a change status as finished.
+
+  failed [--update-history] [<ID> [<ID>...]]
+    Mark a change status as failed.
+
+  delete [<ID> [<ID>...]]
+    Delete change artifacts.
+
+OPTIONS COMMON TO APPLY/APPLIED/SKIP:
+
+  --update-history
+    Rewrite history when a set becomes done or skipped.
+
+  --keep-history
+    Retain history when a set becomes done or skipped.
+
+  --dry-run
+    (apply) Do not write changes.
+
+  --session <NAME>
+    Work on session NAME
+
+OPTIONS
+
+  -h, --help
+    Show this message.
+
+EXAMPLES
+
+    maia change list --pending
+      List all pending changes.
+
+    maia change apply <dateandtime>Z-abcd1234
+      Apply specified change set.
+
+    maia change edit --assign-path src/ <dateandtime>Z-abcd1234
+      Edit change metadata and reassign path.
+
+NOTES
+
+  Changes represent suggestions for patching files and can be applied or skipped.
+
+  When the ID argument is omitted for these commands, the last 'set' change ID is used by default.

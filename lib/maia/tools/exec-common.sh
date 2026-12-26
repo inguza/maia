@@ -11,8 +11,8 @@
 # This runtime helper reads no source approval or definition files. The cache
 # contains concrete :exec rules; ordinary variable-length slots are terminal,
 # while path slots stop at the next option-like argument unless -- was matched.
-# Usage: exec_approval_is_allowed <command> [argument ...]
-# On success EXEC_APPROVED_ARGS contains normalized argv, including path expansion.
+# Usage: exec_approval_decision <decision-variable> <approved-args-array> <command> [argument ...]
+# The output variables receive the decision and normalized argv.
 
 _EXEC_APPROVAL_RULES_LOADED=false
 _EXEC_SECTION_SIGN=$'\u00a7'
@@ -27,21 +27,16 @@ _EXEC_OUTPUT_IS_OPTION_VALUE=false
 _EXEC_MATCHED_RECURSIVE=false
 _EXEC_MATCHED_RECURSIVE_DEPTH=0
 _EXEC_OPTION_RECURSIVE=false
-declare -a EXEC_APPROVED_ARGS=()
-
 _exec_match_pattern() {
-    local pattern="$1" value="$2" regex status
+    local pattern="$1" value="$2" regex
     if [[ "$pattern" == /*/ && ${#pattern} -ge 2 ]]; then
         regex="${pattern:1:${#pattern}-2}"
         if [[ "$value" =~ ^(${regex})$ ]]; then
             return 0
-        else
-            status=$?
-            if (( status == 2 )); then
-                return 2
-            fi
-            return 1
         fi
+        # An invalid regular expression is a non-match. Approval checks should
+        # not fail merely because a cached rule contains an unusable pattern.
+        return 1
     fi
     if [[ "$value" == $pattern ]]; then
         return 0
@@ -525,10 +520,8 @@ _exec_load_approval_rules() {
     if [[ -f "$cache_file" ]]; then
         while IFS= read -r rule || [[ -n "$rule" ]]; do
             approval_rule_parse_line "$rule" rule || continue
-            if ! _exec_compile_rule "$rule" ; then
-		printf '[WARNING] Failed to compile exec rule: %s\n' "$rule" >&2
-	    fi
-        done < "$cache_file"
+            _exec_compile_rule "$rule" || true
+        done < "$cache_file" || return 1
     fi
     _EXEC_APPROVAL_RULES_LOADED=true
 }
@@ -916,7 +909,7 @@ _exec_rule_matches() {
 # Expand or validate a rule-designated file argument with its declared mode.
 _exec_expand_path_operand() {
     local value="$1" recursive="${2:-nonrecursive}" mode="${3:-none}" expand="${4:-true}"
-    local literal=false match escaped next i workspace_root helper_output
+    local literal=false match escaped next i workspace_root helper_output status
     local -a checked_paths=() check_options=(--minimum 0 --filtered-count _EXEC_EXPANDED_FILTERED_COUNT)
     _EXEC_EXPANDED_PATHS=()
 
@@ -948,6 +941,7 @@ _exec_expand_path_operand() {
     fi
 
     workspace_root="$(resolve_workspace_root)"
+    [[ -n "$workspace_root" ]] || return 2
     if [[ "$recursive" != nonrecursive ]]; then
         check_options+=(--depth "$recursive")
     fi
@@ -955,8 +949,25 @@ _exec_expand_path_operand() {
         check_options+=(--no-expand)
     fi
     _EXEC_EXPANDED_FILTERED_COUNT=0
-    if ! approval_file_expand_and_check_paths checked_paths "$workspace_root" "$mode" "${check_options[@]}" -- "$value"; then
-        return 2
+    if approval_file_expand_and_check_paths checked_paths "$workspace_root" "$mode" "${check_options[@]}" -- "$value"; then
+        :
+    else
+        status=$?
+        case "$status" in
+            1|2|5)
+                # A path that fails a rule's requirements makes that rule a
+                # non-match; it does not make the approval check itself fail.
+                return 1
+                ;;
+            4)
+                # Preserve strict path denial separately from an ordinary
+                # rule non-match so the caller can deny unless another rule allows.
+                return 3
+                ;;
+            *)
+                return 2
+                ;;
+        esac
     fi
     _EXEC_EXPANDED_PATHS=("${checked_paths[@]}")
     return 0
@@ -964,20 +975,24 @@ _exec_expand_path_operand() {
 
 # Resolve allow, propose, or deny before running a command. Matching deny rules
 # take precedence over propose rules, then executable grants, then the default.
-# When allowed, EXEC_APPROVED_ARGS contains normalized argv.
+# Return nonzero only when the approval check itself could not be completed.
 exec_approval_decision() {
-    EXEC_APPROVED_ARGS=()
-    EXEC_APPROVAL_DECISION=propose
+    local decision_name="$1" args_name="$2"
+    local -n decision_ref="$decision_name" args_ref="$args_name"
+    decision_ref=propose
+    args_ref=()
+    shift 2
     (($# > 0)) || return 0
 
-    local command="$1" rule_index arg_index status policy candidate_unsafe candidate_recursive
-    local token_index key type value mode minimum group expand recursive_mode workspace_root option_id checked_path path_accepted_count path_input_count assume_depth check_mode assumed_filtered assumed_accepted
-    local candidate_default_root=false assumption_active=false allowed_recursive=false allowed_recursive_depth=0
+    local command="$1" rule_index arg_index status policy candidate_unsafe candidate_recursive candidate_path_denied
+    local token_index key type value mode minimum group expand recursive_mode workspace_root option_id checked_path path_accepted_count path_input_count filter_accepted_count filter_filtered_count assume_depth check_mode assumed_filtered assumed_accepted
+    local candidate_default_root=false candidate_default_root_mode=strict candidate_default_root_minimum=1
+    local assumption_active=false allowed_recursive=false allowed_recursive_depth=0
     shift
     local -a call_args=("$@") prepared=() prepared_option_ids=() filtered_prepared=() allowed_args=() checked_paths=() assumed_operands=()
     local -A group_minimums=() group_accepted=() group_filtered=() removed_option_ids=()
-    local denied=false proposed=false matched_allow=false unsafe=false allowed_default_root=false
-    _exec_load_approval_rules
+    local denied=false proposed=false matched_allow=false path_denied=false check_error=false allowed_default_root=false
+    _exec_load_approval_rules || return 2
 
     for ((rule_index=0; rule_index<${#_EXEC_RULE_COMMANDS[@]}; rule_index++)); do
         if _exec_rule_matches "$rule_index" "$command" "${call_args[@]}"; then
@@ -987,11 +1002,16 @@ exec_approval_decision() {
             filtered_prepared=()
             group_minimums=() group_accepted=() group_filtered=() removed_option_ids=()
             candidate_unsafe=false
+            candidate_path_denied=false
             candidate_default_root=false
+            candidate_default_root_mode=strict
+            candidate_default_root_minimum=1
             assumption_active=false
             candidate_recursive="$_EXEC_MATCHED_RECURSIVE"
             path_accepted_count=0
             path_input_count=0
+            filter_accepted_count=0
+            filter_filtered_count=0
             recursive_mode=nonrecursive
             [[ "$candidate_recursive" == true ]] && recursive_mode="$_EXEC_MATCHED_RECURSIVE_DEPTH"
             for ((arg_index=0; arg_index<${#_EXEC_MATCHED_ARGS[@]}; arg_index++)); do
@@ -1013,6 +1033,11 @@ exec_approval_decision() {
                 fi
                 if [[ "$type" == pathcount && "$value" == 0 && "$mode" != none ]]; then
                     candidate_default_root=true
+                    candidate_default_root_mode="$mode"
+                    candidate_default_root_minimum="$minimum"
+                    if [[ "$mode" == strict ]]; then
+                        candidate_default_root_minimum=1
+                    fi
                 fi
             done
 
@@ -1040,6 +1065,10 @@ exec_approval_decision() {
                         if [[ "$mode" != none ]]; then
                             group_filtered["$group"]=$((${group_filtered[$group]:-0} + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
                         fi
+                        if [[ "$mode" == filter ]]; then
+                            filter_filtered_count=$((filter_filtered_count + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
+                            filter_accepted_count=$((filter_accepted_count + ${#checked_paths[@]}))
+                        fi
                         for checked_path in "${checked_paths[@]}"; do
                             prepared+=("$checked_path")
                             prepared_option_ids+=("${_EXEC_MATCHED_OPTION_IDS[arg_index]:-}")
@@ -1055,7 +1084,13 @@ exec_approval_decision() {
                             group_accepted["$group"]=$((${group_accepted["$group"]:-0} + ${#checked_paths[@]}))
                         fi
                     else
+                        status=$?
                         candidate_unsafe=true
+                        if (( status == 3 )); then
+                            candidate_path_denied=true
+                        elif (( status == 2 )); then
+                            check_error=true
+                        fi
                         break
                     fi
                 else
@@ -1070,10 +1105,15 @@ exec_approval_decision() {
                 fi
             done
 
+            if (( filter_filtered_count > 0 && filter_accepted_count == 0 )); then
+                candidate_unsafe=true
+                candidate_path_denied=true
+            fi
+
             if [[ "$candidate_unsafe" != true ]]; then
                 for group in "${!group_minimums[@]}"; do
                     minimum="${group_minimums[$group]}"
-                    if ((${group_filtered[$group]:-0} > 0 && ${group_accepted[$group]:-0} < minimum)); then
+                    if ((${group_accepted[$group]:-0} < minimum)); then
                         candidate_unsafe=true
                         break
                     fi
@@ -1106,18 +1146,26 @@ exec_approval_decision() {
                     assumed_accepted=0
                     read -r -a assumed_operands <<< "${_EXEC_RULE_VALUES[$key]}"
                     for checked_path in "${assumed_operands[@]}"; do
-                        if ! _exec_expand_path_operand "$checked_path" "$recursive_mode" "$mode" true; then
+                        if _exec_expand_path_operand "$checked_path" "$recursive_mode" "$mode" true; then
+                            assumed_filtered=$((assumed_filtered + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
+                            assumed_accepted=$((assumed_accepted + ${#_EXEC_EXPANDED_PATHS[@]}))
+                        else
+                            status=$?
                             candidate_unsafe=true
+                            if (( status == 3 )); then
+                                candidate_path_denied=true
+                            elif (( status == 2 )); then
+                                check_error=true
+                            fi
                             break 2
                         fi
-                        assumed_filtered=$((assumed_filtered + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
-                        assumed_accepted=$((assumed_accepted + ${#_EXEC_EXPANDED_PATHS[@]}))
                     done
-                    if (( assumed_filtered > 0 )) && [[ "$mode" == filter ]]; then
+                    if (( assumed_filtered > 0 && assumed_accepted == 0 )) && [[ "$mode" == filter ]]; then
                         candidate_unsafe=true
+                        candidate_path_denied=true
                         break
                     fi
-                    if (( assumed_filtered > 0 && assumed_accepted < ${_EXEC_RULE_FILE_MINIMUMS[$key]:-0} )); then
+                    if (( assumed_accepted < ${_EXEC_RULE_FILE_MINIMUMS[$key]:-0} )); then
                         candidate_unsafe=true
                         break
                     fi
@@ -1126,6 +1174,50 @@ exec_approval_decision() {
 
             if [[ "$candidate_unsafe" != true && "$candidate_recursive" == true && "$path_accepted_count" -eq 0 && "$assumption_active" != true ]]; then
                 candidate_default_root=true
+                candidate_default_root_mode=strict
+                candidate_default_root_minimum=1
+            fi
+
+            if [[ "$candidate_unsafe" != true && "$candidate_default_root" == true ]]; then
+                local -a checked_roots=()
+                local -a default_root_options=(--minimum 0 --filtered-count default_root_filtered_count --default-root .)
+                local root_check_status default_root_filtered_count=0
+                workspace_root="$(resolve_workspace_root)"
+                if [[ -z "$workspace_root" ]]; then
+                    check_error=true
+                    candidate_unsafe=true
+                else
+                    if [[ "$candidate_recursive" == true ]]; then
+                        default_root_options+=(--depth "$recursive_mode")
+                    fi
+                    if approval_file_expand_and_check_paths checked_roots "$workspace_root" "$candidate_default_root_mode" "${default_root_options[@]}"; then
+                        if [[ "$candidate_default_root_mode" == filter ]] && (( default_root_filtered_count > 0 && ${#checked_roots[@]} == 0 )); then
+                            candidate_unsafe=true
+                            candidate_path_denied=true
+                        elif ((${#checked_roots[@]} < candidate_default_root_minimum)); then
+                            candidate_unsafe=true
+                        fi
+                    else
+                        root_check_status=$?
+                        case "$root_check_status" in
+                            4)
+                                candidate_unsafe=true
+                                candidate_path_denied=true
+                                ;;
+                            1|2|5)
+                                candidate_unsafe=true
+                                ;;
+                            *)
+                                check_error=true
+                                candidate_unsafe=true
+                                ;;
+                        esac
+                    fi
+                fi
+            fi
+
+            if [[ "$candidate_path_denied" == true ]]; then
+                path_denied=true
             fi
 
             if [[ "$candidate_unsafe" != true ]]; then
@@ -1139,16 +1231,16 @@ exec_approval_decision() {
                 prepared=("${filtered_prepared[@]}")
             fi
 
-            if [[ "$candidate_unsafe" == true ]]; then
-                unsafe=true
-            else
+            if [[ "$candidate_unsafe" != true ]]; then
                 case "$policy" in
                     deny) denied=true ;;
                     propose) proposed=true ;;
                     allow)
                         if [[ "$matched_allow" == false ]]; then
                             allowed_args=("${prepared[@]}")
-                            allowed_default_root="$candidate_default_root"
+                            # A default recursive root was checked before this
+                            # candidate was recorded as an allow match.
+                            allowed_default_root=false
                             allowed_recursive="$candidate_recursive"
                             allowed_recursive_depth="$_EXEC_MATCHED_RECURSIVE_DEPTH"
                             matched_allow=true
@@ -1159,41 +1251,89 @@ exec_approval_decision() {
         else
             status=$?
             if (( status == 2 )); then
-                unsafe=true
+                check_error=true
             fi
         fi
     done
 
-    if [[ "$unsafe" == true ]]; then
+    if [[ "$check_error" == true ]]; then
         return 2
     elif [[ "$denied" == true ]]; then
-        EXEC_APPROVAL_DECISION=deny
-    elif [[ "$proposed" == true ]]; then
-        EXEC_APPROVAL_DECISION=propose
+        decision_ref=deny
+    elif [[ "$path_denied" == true && "$matched_allow" != true ]]; then
+        decision_ref=deny
+    elif [[ "$proposed" == true && "$path_denied" != true ]]; then
+        decision_ref=propose
     elif [[ "$matched_allow" == true ]]; then
+        local root_check_failed=false
         if [[ "$allowed_default_root" == true ]]; then
             local -a checked_roots=()
+            local root_check_status
             workspace_root="$(resolve_workspace_root)"
+            [[ -n "$workspace_root" ]] || return 2
             local -a default_root_options=(--minimum 1 --default-root .)
             if [[ "$allowed_recursive" == true ]]; then
                 default_root_options+=(--depth "$allowed_recursive_depth")
             fi
-            if ! approval_file_expand_and_check_paths checked_roots "$workspace_root" strict "${default_root_options[@]}"; then
-                return 2
+            if approval_file_expand_and_check_paths checked_roots "$workspace_root" strict "${default_root_options[@]}"; then
+                :
+            else
+                root_check_status=$?
+                case "$root_check_status" in
+                    1|2|4|5) root_check_failed=true ;;
+                    *) return 2 ;;
+                esac
             fi
         fi
-        EXEC_APPROVED_ARGS=("${allowed_args[@]}")
-        EXEC_APPROVAL_DECISION=allow
+        if [[ "$root_check_failed" == true ]]; then
+            policy="$(get_setting default_exec_policy)"
+            case "$policy" in
+                allow|propose|deny) decision_ref="$policy" ;;
+                *) decision_ref=propose ;;
+            esac
+            if [[ "$decision_ref" == allow ]]; then
+                args_ref=("${call_args[@]}")
+            fi
+        else
+            args_ref=("${allowed_args[@]}")
+            decision_ref=allow
+        fi
     else
         policy="$(get_setting default_exec_policy)"
         case "$policy" in
-            allow|propose|deny) EXEC_APPROVAL_DECISION="$policy" ;;
-            *) EXEC_APPROVAL_DECISION=propose ;;
+            allow|propose|deny) decision_ref="$policy" ;;
+            *) decision_ref=propose ;;
         esac
-        if [[ "$EXEC_APPROVAL_DECISION" == allow ]]; then
-            EXEC_APPROVED_ARGS=("${call_args[@]}")
+        if [[ "$decision_ref" == allow ]]; then
+            args_ref=("${call_args[@]}")
         fi
     fi
     return 0
 }
 
+
+# Parse a limited-shell command line and expand its pathname patterns in one
+# operation. Callers should use this instead of invoking the two stages
+# separately.
+# Usage: exec_parse_and_expand_command_line <output-array-name> <command-line> <basepath>
+# Returns 2 if parsing or expansion fails. The output array is left unchanged
+# on failure.
+exec_parse_and_expand_command_line() {
+    local output_name="$1"
+    local command_line="$2"
+    local basepath="$3"
+    if [[ -z "$output_name" || ! -d "$basepath" ]]; then
+        return 2
+    fi
+
+    local -a raw_words=() final_words=()
+    if ! parse_command_line raw_words "$command_line"; then
+        return 2
+    fi
+    if ! expand_command_line final_words raw_words "$basepath"; then
+        return 2
+    fi
+
+    local -n output_ref="$output_name"
+    output_ref=("${final_words[@]}")
+}
