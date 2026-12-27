@@ -1,5 +1,7 @@
 ----------------- Tool output manual start ------------------------------------
-[NOTICE] The requested command requires user approval. It has not been run.
-Change ID: <dateandtime>-e37b66f1-1
-The user must review and approve or skip this command before it can be run.
+Tool exited with code 1.
+
+
+[WARNING] Access to dir-denied/aa.txt is denied.
+[ERROR] Execution denied.
 ----------------- Tool output manual end --------------------------------------

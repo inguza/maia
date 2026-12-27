@@ -1,5 +1,3 @@
   ID                             TYPE       STATUS     FILENAME
   <dateandtime>-1b1c8318       set        pending    
-    <dateandtime>-1b1c8318-1   shell      pending    
-  <dateandtime>-db7e0358       set        pending    
-    <dateandtime>-db7e0358-1   shell      pending    
+    <dateandtime>-1b1c8318-1   shell      finished   

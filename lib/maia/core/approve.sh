@@ -9,6 +9,53 @@
 
 . "$MAIA_CORE_LIB_DIR/approval-common.sh"
 
+# Expand file-local defined types in a command specification before it is
+# written to the runtime cache. Type declarations never reach the cache.
+_APPROVE_TYPE_EXPANSION_SERIAL=0
+
+_approve_expand_exec_types() {
+    local source="$1" input="$2" type_map_name="$3" active_map_name="$4" output_name="$5"
+    local -n type_map="$type_map_name" active_map="$active_map_name"
+    local prefix type_name suffix nested_name nested_value key result=""
+
+    while [[ "$input" == *'<'*'>'* ]]; do
+        prefix="${input%%<*}"
+        type_name="${input#*<}"
+        type_name="${type_name%%>*}"
+        suffix="${input:$(( ${#prefix} + ${#type_name} + 2 ))}"
+        key="$source|$type_name"
+        if [[ "${MAIA_DEBUG_EXEC_APPROVAL_CACHE:-}" == 1 && "$source" == */exec-gnu.txt ]]; then
+            if [[ -v type_map["$key"] ]]; then
+                printf '[CACHE-TRACE] type lookup source=%q name=%q found=yes definition=%q\n' "$source" "$type_name" "${type_map[$key]}" >&2
+            else
+                printf '[CACHE-TRACE] type lookup source=%q name=%q found=no\n' "$source" "$type_name" >&2
+            fi
+        fi
+        if [[ -v type_map["$key"] ]]; then
+            if [[ -v active_map["$key"] ]]; then
+                printf '[ERROR] Recursive execution type definition: %s\n' "$type_name" >&2
+                return 1
+            fi
+            active_map["$key"]=1
+            _APPROVE_TYPE_EXPANSION_SERIAL=$((_APPROVE_TYPE_EXPANSION_SERIAL + 1))
+            nested_name="_approve_type_expansion_${_APPROVE_TYPE_EXPANSION_SERIAL}"
+            local "$nested_name"
+            if ! _approve_expand_exec_types "$source" "${type_map[$key]}" "$type_map_name" "$active_map_name" "$nested_name"; then
+                unset 'active_map[$key]'
+                return 1
+            fi
+            unset 'active_map[$key]'
+            nested_value="${!nested_name}"
+            input="${prefix}{ ${nested_value} }${suffix}"
+        else
+            result+="${prefix}<${type_name}>"
+            input="$suffix"
+        fi
+    done
+    result+="$input"
+    printf -v "$output_name" '%s' "$result"
+}
+
 approve_usage() {
     cat <<'EOF'
 USAGE
@@ -146,53 +193,49 @@ _approve_collect_exec_definition_sources() {
     done
 }
 
-# Generate the compact LLM-facing summary from the exact approved rules.
-# This is guidance only; the compiled rules remain authoritative.
+# Generate the LLM-facing description from the exact approved rules. Preserve
+# the intuitive command-spec notation, but omit ensure/assume directives and
+# implication expressions that are not useful as tool guidance. This is
+# guidance only; the compiled rules remain authoritative.
 _approve_generate_exec_description() {
-    local output_file="$1" rule body command display_command token option options line
+    local output_file="$1" rule body token line index
     shift
-    local -a approved_rules=("$@") rule_tokens=()
-    local -A seen_lines=() seen_options=()
+    local -a approved_rules=("$@") rule_tokens=() description_tokens=()
+    local -A seen_lines=()
 
     {
-        printf '%s\n' '# Pre-approved commands and options; option arguments may be supplied. Other forms may require user approval.'
+        printf '%s\n' '# Pre-approved commands and command forms. Other forms may require user approval.'
         for rule in "${approved_rules[@]}"; do
             body="${rule%:exec}"
             read -r -a rule_tokens <<< "$body"
             ((${#rule_tokens[@]} > 0)) || continue
-            command="${rule_tokens[0]}"
-            if [[ "$command" == \{* ]]; then
-                command="${rule_tokens[1]:-}"
-            fi
-            while [[ "$command" == *'}' ]]; do
-                command="${command%?}"
-            done
-            [[ -n "$command" ]] || continue
 
-            # Preserve a fixed subcommand in the displayed command form, e.g.
-            # show distinct option sets for `git diff` and `git status`.
-            display_command="$command"
-            if [[ "$command" == git && ${#rule_tokens[@]} -gt 1 && "${rule_tokens[1]}" != -* ]]; then
-                display_command+=" ${rule_tokens[1]}"
-            fi
-
-            options=""
-            seen_options=()
-            for token in "${rule_tokens[@]}"; do
-                option="$token"
-                while [[ "$option" == \[* || "$option" == \{* ]]; do
-                    option="${option#?}"
-                done
-                while [[ "$option" == *']' || "$option" == *'}' ]]; do
-                    option="${option%?}"
-                done
-                if [[ "$option" == -* && ! -v seen_options["$option"] ]]; then
-                    seen_options["$option"]=1
-                    options+=" $option"
-                fi
+            description_tokens=()
+            index=0
+            while (( index < ${#rule_tokens[@]} )); do
+                token="${rule_tokens[index]}"
+                case "$token" in
+                    '~e'|'~a')
+                        # Drop the directive and its literal token.
+                        index=$((index + 2))
+                        ;;
+                    '=>')
+                        # Drop the implication operator, optional withdrawal
+                        # marker, and the implication expression.
+                        index=$((index + 1))
+                        if (( index < ${#rule_tokens[@]} )) && [[ "${rule_tokens[index]}" == '!' ]]; then
+                            index=$((index + 1))
+                        fi
+                        index=$((index + 1))
+                        ;;
+                    *)
+                        description_tokens+=("$token")
+                        index=$((index + 1))
+                        ;;
+                esac
             done
 
-            line="- $display_command$options"
+            line="- ${description_tokens[*]}"
             if [[ ! -v seen_lines["$line"] ]]; then
                 seen_lines["$line"]=1
                 printf '%s\n' "$line"
@@ -224,10 +267,10 @@ _approve_exec_rule_is_executable() {
 _approve_compile_exec_cache() {
     local mode="${1:-update}"
     local approval_file session_path cache_file description_file fingerprint tmp description_tmp
-    local source rule line body spec name effect target granted_effect def_index grant_index
-    local -a source_files=() definition_sources=() definition_names=() definition_effects=() definition_rules=()
-    local -a grants_names=() grants_effects=() candidates=() direct_rules=() approved_rules=()
-    local -A emitted=()
+    local source rule line body spec name effect target granted_effect def_index grant_index expanded_body
+    local -a source_files=() definition_sources=() definition_names=() definition_effects=() definition_rules=() definition_rule_sources=()
+    local -a grants_names=() grants_effects=() candidates=() candidate_sources=() direct_rules=() direct_rule_sources=() approved_rules=()
+    local -A emitted=() exec_types=() active_types=()
 
     _approve_collect_exec_definition_sources session definition_sources
     approval_file="$(file_for_scope session exec-approval.txt)"
@@ -240,7 +283,7 @@ _approve_compile_exec_cache() {
     description_file="$session_path/exec-approval.desc"
 
     fingerprint="$({
-        printf '%s\n' 'exec-approval-cache-v1'
+        printf '%s\n' 'exec-approval-cache-v4'
         for source in "${source_files[@]}"; do
             printf 'SOURCE:%s\n' "$source"
             if [[ -n "$source" && -f "$source" ]]; then
@@ -266,6 +309,20 @@ _approve_compile_exec_cache() {
         rm -f -- "$cache_file"
     fi
 
+    # Collect file-local type definitions first so they can be referenced
+    # before or after their declaration in the same source file.
+    for source in "${source_files[@]}"; do
+        if [[ -z "$source" || ! -f "$source" ]]; then
+            continue
+        fi
+        while IFS= read -r line || [[ -n "$line" ]]; do
+            approval_rule_parse_line "$line" line || continue
+            if [[ "$line" =~ ^(.*):type[[:space:]]+([^[:space:]]+)$ ]]; then
+                exec_types["$source|${BASH_REMATCH[2]}"]="${BASH_REMATCH[1]}"
+            fi
+        done < "$source"
+    done
+
     # Collect definitions and grants from every effective definition bundle and
     # the effective grant/direct-rule file before resolving any references.
     for source in "${source_files[@]}"; do
@@ -274,7 +331,9 @@ _approve_compile_exec_cache() {
         fi
         while IFS= read -r line || [[ -n "$line" ]]; do
             approval_rule_parse_line "$line" line || continue
-            if [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
+            if [[ "$line" =~ ^(.*):type[[:space:]]+([^[:space:]]+)$ ]]; then
+                continue
+            elif [[ "$line" =~ ^(.*):define[[:space:]]+([^[:space:]]+)$ ]]; then
                 body="${BASH_REMATCH[1]}"
                 spec="${BASH_REMATCH[2]}"
                 name="${spec%%:*}"
@@ -286,15 +345,21 @@ _approve_compile_exec_cache() {
                     # declared effect and are granted by bare profile name.
                     effect=none
                 fi
+                if [[ "${MAIA_DEBUG_EXEC_APPROVAL_CACHE:-}" == 1 && "$name" == util-grep ]]; then
+                    printf '[CACHE-TRACE] captured source=%q rule=%q body=%q\n' "$source" "$line" "$body" >&2
+                fi
                 if [[ -n "$body" && -n "$name" && -n "$effect" ]]; then
                     definition_names+=("$name")
                     definition_effects+=("$effect")
                     definition_rules+=("${body}:exec")
+                    definition_rule_sources+=("$source")
                 fi
             elif [[ "$line" == *:exec ]]; then
                 candidates+=("${line%:exec}")
+                candidate_sources+=("$source")
             elif [[ "$line" == *:deny || "$line" == *:propose ]]; then
                 direct_rules+=("$line")
+                direct_rule_sources+=("$source")
             elif [[ "$line" =~ ^([^[:space:]:]+):([^[:space:]]+)$ ]]; then
                 grants_names+=("${BASH_REMATCH[1]}")
                 grants_effects+=("${BASH_REMATCH[2]}")
@@ -310,7 +375,8 @@ _approve_compile_exec_cache() {
 
     # Named :exec entries and *:exec are grants when they refer to profiles;
     # otherwise concrete :exec rules pass through unchanged.
-    for body in "${candidates[@]}"; do
+    for ((candidate_index=0; candidate_index<${#candidates[@]}; candidate_index++)); do
+        body="${candidates[candidate_index]}"
         target="$body"
         local is_profile_ref=false
         # An exact name is a profile grant only when that profile exists.
@@ -331,6 +397,29 @@ _approve_compile_exec_cache() {
             grants_effects+=(exec)
         else
             direct_rules+=("${body}:exec")
+            direct_rule_sources+=("${candidate_sources[candidate_index]}")
+        fi
+    done
+
+    # Expand defined types in every concrete rule. Replacements are grouped so
+    # their alternatives and operators retain the type's implicit group scope.
+    for ((def_index=0; def_index<${#direct_rules[@]}; def_index++)); do
+        rule="${direct_rules[def_index]}"
+        body="${rule%:*}"
+        if ! _approve_expand_exec_types "${direct_rule_sources[def_index]:-}" "$body" exec_types active_types expanded_body; then
+            return 1
+        fi
+        direct_rules[def_index]="${expanded_body}:${rule##*:}"
+    done
+    for ((def_index=0; def_index<${#definition_rules[@]}; def_index++)); do
+        rule="${definition_rules[def_index]}"
+        body="${rule%:exec}"
+        if ! _approve_expand_exec_types "${definition_rule_sources[def_index]}" "$body" exec_types active_types expanded_body; then
+            return 1
+        fi
+        definition_rules[def_index]="${expanded_body}:exec"
+        if [[ "${MAIA_DEBUG_EXEC_APPROVAL_CACHE:-}" == 1 && "${definition_names[def_index]}" == util-grep ]]; then
+            printf '[CACHE-TRACE] expanded source=%q input=%q output=%q\n' "${definition_rule_sources[def_index]}" "$body" "$expanded_body" >&2
         fi
     done
 
@@ -364,6 +453,9 @@ _approve_compile_exec_cache() {
                     if [[ "$effect_allowed" == true ]]; then
                         rule="${definition_rules[def_index]}"
                         _approve_exec_rule_is_executable "$rule" || continue
+                        if [[ "${MAIA_DEBUG_EXEC_APPROVAL_CACHE:-}" == 1 && "${definition_names[def_index]}" == util-grep ]]; then
+                            printf '[CACHE-TRACE] emitting rule=%q\n' "$rule" >&2
+                        fi
                         approved_rules+=("$rule")
                         if [[ ! -v emitted["$rule"] ]]; then
                             printf '%s\n' "$rule"

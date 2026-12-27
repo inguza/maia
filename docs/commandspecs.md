@@ -1,0 +1,276 @@
+# Command specification
+
+## Overview
+
+The syntax and semantics of the command description specification has multiple goals.
+
+* Able to describe the effects of a command so the security boundaries can be enforced.
+* Easy for someone not familiar to the specification to write a new rule
+* Intuitive enough so the LLM can understand the meaning of it without much explanation.
+
+The syntax is inspired by:
+- unix manual pages
+- perl regular expressions
+- principles used by for example markdown
+
+This means that people and LLMs familiar with those should be able to understand the language.
+
+The language operate on arguments. An argument is the result of shell command parsing and expansion. It is the
+array of arguments passed to the command after any shell expansion. The shell expansion depends on the shell utility
+used.
+
+* command-exec: after command line parsing where
+  - arguments are separated by spaces
+  - quoted strings is treated as one argument
+  - non-quoted strings with wildcards try path expansion (if no match kept as is)
+  - other strings kept intact
+* shell-exec: each line in the script parsed independently in the same was as for command-exec
+
+## Grammar for the document itself
+
+^  	       	   	start of token list
+$			end of token list
+...			one or more characters
+.			one character
+str			a string of characters (not space or control character, but * and ? is allowed)
+a			a token or group [ implementation node: group not ready ]
+'...'			... is a literal string
+......			something (first ...) followed by something else (second ...) and there must be no space in
+			between
+... ...			something (first ...) followed by something else (second ...) and it may be a space in
+    			between
+
+## Syntax
+
+```text
+^ ... ':' 'type' n $	define a type named `n`
+^ ... ':' 'define' n $	define a command named `n`
+'[' ... ']'		optional group of items
+'{' ... '}'		group of items
+... '|' ...		or (order within a group does not matter)
+... '&' ...		and (order within a group does not matter)
+... ...			and (order matters, first ... must precede directly before second ...)
+'-'.   			match short option token literaly
+'--'str			match long option token using glob [ impl note: probably just exact match so far ]
+'~e' a			ensure, meaning that if ... does not match a token, ... is injected to the command,
+    			if matched it is accepted. This mean that ... should be a literal string not a regexp or
+			glob pattern.
+'~a' a			assume, meaning that it is assumed to be in the command line (even if it is not) and
+     			it is not injected to the command
+'!' a			not
+'/' ... '/'		match whole token using regexp
+'<' ... '>'		match something of a type
+a '=>' k		if a match that implies k
+a '=>' '!' k		if a match that no longer implies k (implication withdrawn) [ impl note: not ready ]
+'[' ... ']...'     	the optional group repeated zero or more times
+'{' ... '}...'		the group repeated one or more times
+a'...'			repeated one or more times [implementation note done, also with groups ]
+...'#'a'..'b		repeated a to b (inclusive) times, a and b are optional where a defaults to 0 and
+			b defaults to infinite [impl note: not working ]
+... (not any of above)	match using glob [implementation note: probably just exact match so far ]
+```
+
+Alternatives (|) are evaluated independently. All matching alternatives are applied, and their implications are
+cumulative. The order of alternatives does not affect the result.
+
+'&' is evaluated before '|'.
+
+Grouping affect operator precedence.
+
+Repetitions are matched greedily, no backtracking.
+
+Wih glob means bash pattern matching and it must match the entire token.
+
+When an expected command is injected it is injected just before the token that it should try to match.
+
+## Types
+
+Types are used to describe the functionality.
+
+### Built in types
+
+```text
+'arg' | 'argument'	one argument as the result of argument parsing and path expansion
+'option'		a short option or long option
+'short-opt'		a short option (starting with '-' followed by one letter or number)
+'long-opt'		a long option (starting with '--' followed by a series of at least one letter or number)
+'operand'		an argument not starting with '-' if implication O is not set, if set it is any argument
+'path'			a path where the implication defines the type of operation that may apply
+'path:list'		path for listing (content of a directory or metadata for a file), local to this type
+			[implementation note: handled as :read]
+'path:read'		path for reading only, the read implication is local to this type
+'path:write'		path for reading or writing, the write implication is local to this type
+			[implementation note: handled as :read]
+'path:append'		path only for writing, the append implication is local to this type
+			[implementation note: handled as :read]
+```
+
+Note that none of the option types match the literal `-` character.
+
+The ':' character has no special meaning.
+
+The built in types are defined by a function named maia_command_type_$name and it takes the following arguments:
+- one token string
+- the effective implications (argument list)
+
+The following implications are filtered out since they steer the framework and not the type handlers:
+- H
+- F*
+- S
+
+The ':' character is replaced with _ before the function is called.
+
+The return codes are:
+ - 0 match (and permitted)
+ - 1 no match
+ - 2 match but denied
+
+If denied the type implementer function may print a message on stderr. This is caught by the framework and if this
+means that there are no alternative that gives permission, this message shall be echoed on stderr.
+
+### Defined types
+
+Defined types `... : type name` are local to the file specifying the type. A defined type is also implicitly treated
+as a group.
+
+Example:
+
+```text
+--file | --url : type locator
+somecommand <locator>
+```
+
+is equivivalent to
+
+```text
+somecommand { --file | --url }
+```
+
+## Implications
+
+Implications is a way to steer further processing.
+
+Built in implications
+'H'			within a group multiple short options are allowed as a group
+			-x | -y | -z matches -xyz, -xzy, -x -yz, ... and so on in ony order
+'O'			argument starting with dash treated as operand
+'R'[d]			path can be traversed to a depth of d, d is optional and defaults to infinite
+'Pl'			path can be listed
+'Pr'			data can be read from a path
+'Pw'			data can be written to a paths
+'Pa'			data can be appended to a path
+'F'd			a not permitted path operand just remove that path operand if at least d are allowed
+'S'			a not permitted path operand deny the whole command 
+```
+
+Implications are cumulative. An implication becomes effective from the token matched by its expression and remains
+effective until explicitly withdrawn or the current group ends.
+
+### Default implications
+
+- `F1`
+- `Pl`
+- `Pr`
+- `H`
+
+## Special handling
+
+### Expected
+
+The `~e ...` syntax means that the `...` part is inserted into the resulting command line even if it is not
+part of the command line in the first place. If the user has put it there (at that position) it is not inserted
+twice.
+
+See it as the ... is inserted to the resulting command if it is not there in the first place.
+
+### Assumed
+
+The `~a ...` syntax is powerful, but requires some extra thinking to understand what it means.
+What it does is to declare that ... is there even if it is not. To the parser, it is there, but it will not
+end up in the resulting command line.
+
+See it as the ... is inserted to the parser command line before processing elements further. The parser first
+parse those virtual characters (that do not end up in the resulting command) before parsing the real characters
+(that will be in the resulting command).
+
+### Operand
+
+An operand (and types based on operands, such as path) are by default defined as an argument not starting with a
+dash (`-`). This can be changed by using the implication `O`. When that implication is set, the definition changes
+to any argument.
+
+## Examples
+
+To allow `cmd1` with any file, including `-`.
+
+```
+cmd1 => !O [ <option> ]... [ <path:read>]... :define util-cat
+```
+
+To allow any argument except '-' (stdin).
+[implementation note: not implemented yet]
+
+```
+cmd1 [ <option> ]... [ <path:read> ]... :define util-cat
+```
+
+The `filecommand` has three subcommands
+
+```
+filecommand { read | write | append } [ <option> ]... <path:write> :define some-filecommand
+```
+
+The operations it can perform on that file defined like this
+
+```
+filecommand read <options> <path:read> : define 
+filecommand write <options> <path:write>
+filecommand append <options> <path:append>
+```
+
+The `recursivereader` can traverse directories
+
+```text
+recursivereader => R [ <options> ] <path:read>...
+```
+
+It can also be defined like this
+
+```text
+recursivereader => RPr [ <options> ] <path>...
+```
+
+A command can change semantic depending on the option
+
+```text
+sed => Pr [ -i => Pw | <option> ] [path]...
+```
+
+A command can also change meaning depending on the number of arguments. In this case strict mode is important so the
+intended meaning does not change when one of the files are not permitted.
+
+```text
+uniq => S [ <option> ]... [<file:read>] [<file:write]
+```
+
+In both above cases it can be useful to separate it to two different command definitions depending on the effect.
+
+```text
+sed [ ! -i & <option> ] [path:read]... :define util-sed
+sed => Pr [ -i => Pw | <option> ] [path]... :define util-sed:write
+uniq [ <option> ]... :define util-uniq
+uniq [ <option> ]... <file:read> :define util-uniq
+uniq => S [ <option> ]... <file:read> <file:write> :define util-uniq:write
+```
+
+Assuming something, here . is assumed to be part of the command line string, even if it is not matched as part of it.
+The `<path:read>` then consumes the virtual . and finds the end of string.
+
+```text
+grep => R -R [--] <operand> ~a . <path:read>
+```
+
+
+## Missing functionality in the spec
+
+Able to declare that if a rule match but is denied or marked as propose, it shall not check the rest.

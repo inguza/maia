@@ -1,27 +1,56 @@
-git {R status} [-s --short -b --branch] [--] %*:f:define git-status
-git {R log} [--no-decorate --source] [--] %*:f:define git-log
-git {R show} [--abbrev-commit --oneline] §*:define git-show
-git {R diff} [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] %*:f:define git-diff
-git {R diff} [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] §1 %*:f:define git-diff
-git {R diff} [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] [--] %*:f:define git-diff
-git {R diff} [-s --no-patch --raw --minimal --name-only --name-status --no-color -R --quiet --no-prefix --cached --merge-base] §1 [--] %*:f:define git-diff
-git {R commit} [--dry-run --short -q --quiet] -m * -- %*:s:define git-commit:write
-git {R reset} [--soft --mixed --hard --merge -q --quiet --no-refresh] %*:s:define git-reset:write
-git {R reset} [--soft --mixed --hard --merge -q --quiet] §1 %*:s:define git-reset:write
-git {R reset} [--soft --mixed --hard --merge -q --quiet] -- %+:s:define git-reset:write
-git {R reset} [--soft --mixed --hard --merge -q --quiet] §1 -- %+:s:define git-reset:write
-git {R restore} [-m --merge] [--] %+:s:define git-restore:write
-git {R add} [-f --force --dry-run -N --intent-to-add --refresh] [--] %+:s:define git-add:write
-git {R clean} [-f --force -n --dry-run -q --quiet -x -X -d] [--] %*:s:define git-clean:write
-git {R switch} [-f --force -q --quiet] /[^-].*/:define git-switch:write
-git {R switch} -c /[^-].*/:define git-switch:write
-git {R switch} -C /[^-].*/:define git-switch:write
-git {R rebase} [--continue --skip --abort --quit -q --quiet -f --force-rebase --no-ff] §*:define git-rebase:write
-git {R merge} [--continue --abort --quit --apply -q --quiet --commit --no-commit -ff --ff-only --no-ff --squash --no-squash --stat -n --no-stat] §*:define git-merge:write
-git {R revert} --no-edit [-n --no-commit --continue --skip --quit --abort] §*:define git-revert:write
-git branch [-d -D -c -C -m -M] §*:define git-branch:write
-git {R rm} [-f --force -n --dry-run -r --cached -q --quiet] [--] %+:s:define git-rm:write
-git {R mv} [-f --force -n --dry-run] %+:s:define git-mv:write
-git {R pull} [-q --quiet --rebase --ff-only --ff --no-ff] §*:define git-pull:write+network
-git push [-q --quiet] §*:define git-push:push
-git fetch [-q --quiet -f --force -t --tags -n --no-tags --stdin] §*:define git-fetch:write+network
+# These rules have a minor security problem since many can see things in parent directories as well.
+
+-s | --short | -b | --branch:type status-opt
+git status => R [ <status-opt> ]... [--] <path:list>...:define git-status
+git status => R [ <status-opt> ]... [--] ~a . <path:list>:define git-status
+
+--no-decorate | --source:type log-opt
+git log [ <log-opt> ]... [--] <path:list>...:define git-log
+git log [ <log-opt> ]... [--] ~a . <path:list>:define git-log
+
+git show => R [--abbrev-commit | --oneline]... [<operand>]... ~a . <path:read>:define git-show
+
+# Missing functionality to make this correct
+-s | --no-patch | --raw | --minimal | --name-only | --name-status | --no-color | -R | --quiet | --no-prefix | --cached | --merge-base:type diff-opt
+git diff => R [ <diff-opt> ]... /.*\.\.\..*/ [--] <path:read>...:define git-diff
+git diff => R [ <diff-opt> ]... /.*\.\.\..*/ [--] ~a . <path:read>:define git-diff
+git diff => R [ <diff-opt> ]... [--] <path:read>...:define git-diff
+git diff => R [ <diff-opt> ]... [--] ~a . <path:read>:define git-diff
+git diff => R [ <diff-opt> ]... <operand> [--] <path:read>...:define git-diff
+git diff => R [ <diff-opt> ]... <operand> [--] ~a . <path:read>:define git-diff
+
+git add => R [-f | --force | --dry-run | -N | --intent-to-add | --refresh]... [--] <path:read>...:define git-add:write
+
+# There is no way to specify that it can write to the local git repo
+git commit => R [--dry-run | --short | -q | --quiet | -m /.*/]... [--] <path:read>...:define git-commit:write
+
+--soft | --mixed | --hard | --merge | -q | --quiet | --no-refresh:type reset-opt
+git reset => R [ <reset-opt> ]... <path:write>...:define git-reset:write
+git reset => R [ <reset-opt> ]... ~a . <path:write>:define git-reset:write
+git reset => R [ <reset-opt> ]... <operand> ~a . <path:write>:define git-reset:write
+git reset => R [ <reset-opt> ]... <operand> [--] <path:write>...:define git-reset:write
+
+git restore => R [-m | --merge]... [--] <path:write>...:define git-restore:write
+
+git clean => R [-f | --force | -n | --dry-run | -q | --quiet | -x | -X | -d]... [--] [<path:write>]... ~a . <path:write>:define git-clean:write
+
+git switch => R [-f | --force | -q | --quiet]... <operand> ~a . <path:read>:define git-switch:write
+git switch => R { -c | -C } <operand> ~a . <path:write>:define git-switch:write
+
+git rebase => R [--continue | --skip | --abort | --quit | -q | --quiet | -f | --force-rebase | --no-ff]... [<operand>]... ~a . <path:write>:define git-rebase:write
+
+git merge => R [--continue | --abort | --quit | --apply | -q | --quiet | --commit | --no-commit | -ff | --ff-only | --no-ff | --squash | --no-squash | --stat | -n | --no-stat]... [<operand>]... ~a . <path:write>:define git-merge:write
+
+git revert => R --no-edit [--no-edit | -n | --no-commit | --continue | --skip | --quit | --abort]... [<operand>]... ~a . <path:write>:define git-revert:write
+
+git branch [-d | -D | -c | -C | -m | -M]... [<operand>]...:define git-branch:write
+
+git rm => R [-f | --force | -n | --dry-run | -r | --cached | -q | --quiet]... [--] <path:write>...:define git-rm:write
+
+git mv => RS [-f | --force | -n | --dry-run]... <path:write>...:define git-mv:write
+
+git pull => R [-q | --quiet | --rebase | --ff-only | --ff | --no-ff]... [<operand>]... ~a . <path:write>:define git-pull:write+network
+
+git push => R [-q | --quiet]... [<operand>]... ~a . <path:write>:define git-push:push
+
+git fetch => R [-q | --quiet | -f | --force | -t | --tags | -n | --no-tags | --stdin]... [<operand>]... ~a <path:write>:define git-fetch:write+network

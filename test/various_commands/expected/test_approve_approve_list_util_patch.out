@@ -34,7 +34,6 @@
    util-grep                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-head                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-ls                          -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
-*  util-patch                       write            (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-sed                         -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-sed-inline                  write            (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    util-sort                        -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
@@ -44,4 +43,3 @@
    util-wc                          -                (<MAIA_ROOT>/lib/maia/config/exec-gnu.txt)
    web-browser-curl                 network          (<MAIA_ROOT>/lib/maia/config/exec-curl.txt)
    web-browser-lynx                 network          (<MAIA_ROOT>/lib/maia/config/exec-lynx.txt)
-   web-search-lynx                  network          (<MAIA_ROOT>/lib/maia/config/exec-lynx.txt)

@@ -7,912 +7,492 @@
 # Commercial licensing is available separately.
 #
 
-# Match command/argv calls against the compiled cache prepared by maia approve.
-# This runtime helper reads no source approval or definition files. The cache
-# contains concrete :exec rules; ordinary variable-length slots are terminal,
-# while path slots stop at the next option-like argument unless -- was matched.
-# Usage: exec_approval_decision <decision-variable> <approved-args-array> <command> [argument ...]
-# The output variables receive the decision and normalized argv.
+# Runtime matching for the command-spec language. Source definitions and
+# file-local types are compiled by maia approve; the runtime cache contains
+# only concrete :exec/:deny/:propose rules.
 
 _EXEC_APPROVAL_RULES_LOADED=false
-_EXEC_SECTION_SIGN=$'\u00a7'
-declare -a _EXEC_RULE_COMMANDS=() _EXEC_RULE_COUNTS=() _EXEC_RULE_POLICIES=() _EXEC_RULE_COMMAND_RECURSIVE=() _EXEC_RULE_COMMAND_DEPTH=() _EXEC_RULE_HAS_RECURSIVE_MARKERS=()
-declare -A _EXEC_RULE_TYPES=() _EXEC_RULE_VALUES=() _EXEC_RULE_FILE_MODES=() _EXEC_RULE_FILE_MINIMUMS=() _EXEC_RULE_FILE_EXPANDS=() _EXEC_RULE_ASSUME_DEPTH=() _EXEC_RULE_DIRECTIVE_E=() _EXEC_RULE_DIRECTIVE_A=() _EXEC_RULE_DIRECTIVE_R=() _EXEC_RULE_DIRECTIVE_DEPTH=()
-declare -A _EXEC_RULE_GROUP_COUNTS=() _EXEC_RULE_GROUP_ITEMS=() _EXEC_RULE_GROUP_VALUE_PATTERNS=()
-declare -A _EXEC_RULE_GROUP_RECURSIVE=() _EXEC_RULE_ENSURE_RECURSIVE=() _EXEC_RULE_GROUP_FILE_MODES=() _EXEC_RULE_GROUP_FILE_MINIMUMS=() _EXEC_RULE_GROUP_VALUE_FILE_MODES=() _EXEC_RULE_GROUP_VALUE_FILE_MINIMUMS=() _EXEC_RULE_GROUP_VALUE_IS_COUNT=()
-declare -a _EXEC_MATCHED_ARGS=() _EXEC_MATCHED_PATH_FLAGS=() _EXEC_MATCHED_FILE_MODES=() _EXEC_MATCHED_FILE_MINIMUMS=() _EXEC_MATCHED_FILE_GROUPS=() _EXEC_MATCHED_OPTION_IDS=() _EXEC_MATCHED_OPTION_VALUES=() _EXEC_OUTPUT_OPTION_IDS=() _EXEC_OUTPUT_OPTION_VALUES=() _EXEC_EXPANDED_PATHS=()
+declare -a _EXEC_RULE_BODIES=() _EXEC_RULE_POLICIES=()
+declare -a _EXEC_EXPANDED_PATHS=() _EXEC_TYPE_DENIAL_MESSAGES=() _EXEC_MATCH_VIRTUAL=()
 _EXEC_EXPANDED_FILTERED_COUNT=0
-_EXEC_OUTPUT_OPTION_ID=""
-_EXEC_OUTPUT_IS_OPTION_VALUE=false
-_EXEC_MATCHED_RECURSIVE=false
-_EXEC_MATCHED_RECURSIVE_DEPTH=0
-_EXEC_OPTION_RECURSIVE=false
+_EXEC_PARSE_DETAIL=""
+_EXEC_PARSE_TEMP_SERIAL=0
+
+_exec_literal_token() {
+    local value="$1"
+    if [[ "$value" == /*/ || "$value" == *'*'* || "$value" == *'?'* ]]; then
+        return 1
+    fi
+    return 0
+}
+
 _exec_match_pattern() {
-    local pattern="$1" value="$2" regex
+    local pattern="$1" value="$2" regex status
     if [[ "$pattern" == /*/ && ${#pattern} -ge 2 ]]; then
         regex="${pattern:1:${#pattern}-2}"
         if [[ "$value" =~ ^(${regex})$ ]]; then
             return 0
+        else
+            status=$?
+            if (( status == 2 )); then
+                return 2
+            fi
+            return 1
         fi
-        # An invalid regular expression is a non-match. Approval checks should
-        # not fail merely because a cached rule contains an unusable pattern.
-        return 1
     fi
-    if [[ "$value" == $pattern ]]; then
+    if [[ "$value" == "$pattern" ]]; then
         return 0
     fi
     return 1
 }
 
-_exec_parse_file_mode() {
-    local input="$1" pattern_name="$2" mode_name="$3" minimum_name="$4"
-    local -n pattern_ref="$pattern_name" mode_ref="$mode_name" minimum_ref="$minimum_name"
-    pattern_ref="$input"
-    mode_ref=none
-    minimum_ref=0
-    if [[ "$input" =~ ^(.*):(s|f|[0-9]+)$ ]]; then
-        pattern_ref="${BASH_REMATCH[1]}"
-        case "${BASH_REMATCH[2]}" in
-            s)
-                mode_ref=strict
-                ;;
-            f)
-                mode_ref=filter
-                minimum_ref=1
-                ;;
-            *)
-                mode_ref=filter
-                minimum_ref="${BASH_REMATCH[2]}"
-                ;;
-        esac
+# Consume a repetition suffix immediately following a token. The caller passes
+# the character index by name; the suffix is left in the token text.
+_exec_consume_repetition_suffix() {
+    local input="$1" index_name="$2"
+    local -n index_ref="$index_name"
+    if [[ "${input:index_ref:3}" == '...' ]]; then
+        index_ref=$((index_ref + 3))
+        return 0
     fi
-}
-
-_exec_parse_modifiers() {
-    local input="$1" ensure_name="$2" assume_name="$3" recursive_name="$4" depth_name="$5"
-    local -n ensure_ref="$ensure_name" assume_ref="$assume_name" recursive_ref="$recursive_name" depth_ref="$depth_name"
-    local index=0 char digits
-    ensure_ref=false
-    assume_ref=false
-    recursive_ref=false
-    depth_ref=unlimited
-    while (( index < ${#input} )); do
-        char="${input:index:1}"
-        case "$char" in
-            E)
-                [[ "$ensure_ref" == false ]] || return 1
-                ensure_ref=true
-                index=$((index + 1))
-                ;;
-            A)
-                [[ "$assume_ref" == false ]] || return 1
-                assume_ref=true
-                index=$((index + 1))
-                ;;
-            R)
-                [[ "$recursive_ref" == false ]] || return 1
-                recursive_ref=true
-                index=$((index + 1))
-                digits=""
-                while (( index < ${#input} )) && [[ "${input:index:1}" =~ [0-9] ]]; do
-                    digits+="${input:index:1}"
-                    index=$((index + 1))
-                done
-                if [[ -n "$digits" ]]; then
-                    depth_ref="$digits"
-                fi
-                ;;
-            *)
-                return 1
-                ;;
-        esac
-    done
-    [[ "$ensure_ref" == true || "$assume_ref" == true || "$recursive_ref" == true ]]
-}
-
-_exec_note_recursive() {
-    local depth="$1"
-    _EXEC_MATCHED_RECURSIVE=true
-    if [[ "${_EXEC_MATCHED_RECURSIVE_DEPTH:-0}" == unlimited || "$depth" == unlimited ]]; then
-        _EXEC_MATCHED_RECURSIVE_DEPTH=unlimited
-    elif (( depth > _EXEC_MATCHED_RECURSIVE_DEPTH )); then
-        _EXEC_MATCHED_RECURSIVE_DEPTH="$depth"
-    fi
-}
-
-_exec_valid_pattern() {
-    local pattern="$1" regex status
-    if [[ "$pattern" == /*/ && ${#pattern} -ge 2 ]]; then
-        regex="${pattern:1:${#pattern}-2}"
-        if [[ "" =~ ^(${regex})$ ]]; then
-            return 0
-        else
-            status=$?
-            if (( status == 2 )); then
-                return 1
-            fi
-            return 0
+    if [[ "${input:index_ref:1}" == '#' ]]; then
+        index_ref=$((index_ref + 1))
+        while (( index_ref < ${#input} )) && [[ "${input:index_ref:1}" =~ [0-9] ]]; do
+            index_ref=$((index_ref + 1))
+        done
+        if [[ "${input:index_ref:2}" != '..' ]]; then
+            return 2
         fi
+        index_ref=$((index_ref + 2))
+        while (( index_ref < ${#input} )) && [[ "${input:index_ref:1}" =~ [0-9] ]]; do
+            index_ref=$((index_ref + 1))
+        done
     fi
     return 0
 }
 
-_exec_option_group_parse() {
-    local input="$1" optional_name="$2" ensure_name="$3" value_name="$4" recursive_name="$5" ensure_recursive_name="$6" value_mode_name="$7" value_minimum_name="$8" value_is_count_name="$9"
-    local -n optional_ref="$optional_name" ensure_ref="$ensure_name" value_ref="$value_name"
-    local -n recursive_ref="$recursive_name" ensure_recursive_ref="$ensure_recursive_name"
-    local -n value_mode_ref="$value_mode_name" value_minimum_ref="$value_minimum_name" value_is_count_ref="$value_is_count_name"
-    local index=0 length=${#input} start char content item last_optional_index=-1 modifier parsed_item parsed_mode parsed_minimum directive_e directive_a directive_r directive_depth
-    local -a directive_items=()
-    optional_ref=()
-    ensure_ref=()
-    value_ref=()
-    recursive_ref=()
-    ensure_recursive_ref=()
-    value_mode_ref=()
-    value_minimum_ref=()
-    value_is_count_ref=()
+_exec_is_negation_operator() {
+    local input="$1" index="$2"
+    if [[ "${input:index:1}" != '!' ]]; then
+        return 1
+    fi
+    if (( index + 1 == ${#input} )); then
+        return 0
+    fi
+    if [[ "${input:index+1:1}" =~ [[:space:]] ]]; then
+        return 0
+    fi
+    return 1
+}
 
+_exec_require_lex_boundary() {
+    local input="$1" index="$2" char
+    (( index == ${#input} )) && return 0
+    char="${input:index:1}"
+    if [[ "$char" =~ [[:space:]] || "$char" == '|' || "$char" == '&' || "${input:index:2}" == '=>' ]]; then
+        return 0
+    fi
+    if _exec_is_negation_operator "$input" "$index"; then
+        return 0
+    fi
+    return 1
+}
+
+# Lex a specification fragment. Balanced groups, regexes, and type names remain
+# single tokens; all other tokens are separated by specification whitespace.
+_exec_lex() {
+    local input="$1" output_name="$2" index=0 length=${#1} start char close escaped next previous_char
+    local regex_closed paren_depth token_start class_first negation_operator
+    local -a delimiters=()
+    local -n output="$output_name"
+    output=()
     while (( index < length )); do
         char="${input:index:1}"
         if [[ "$char" =~ [[:space:]] ]]; then
             index=$((index + 1))
             continue
         fi
-        if [[ "$char" == '}' ]]; then
-            return 1
+        if [[ "$char" == ']' || "$char" == '}' ]]; then
+            return 2
         fi
-        if [[ "$char" == '{' ]]; then
-            start=$((index + 1))
+        if [[ "$char" == '[' || "$char" == '{' ]]; then
+            start=$index
+            if [[ "$char" == '[' ]]; then delimiters=(']'); else delimiters=('}'); fi
             index=$((index + 1))
-            while (( index < length )) && [[ "${input:index:1}" != '}' ]]; do
-                [[ "${input:index:1}" == '{' ]] && return 1
+            paren_depth=0
+            token_start=true
+            local in_regex=false pattern_class=false
+            escaped=false
+            while (( index < length && ${#delimiters[@]} > 0 )); do
+                char="${input:index:1}"
+                previous_char="${input:index-1:1}"
+                next="${input:index+1:1}"
+                negation_operator=false
+                if _exec_is_negation_operator "$input" "$index"; then
+                    negation_operator=true
+                fi
+                if [[ "$in_regex" == true ]]; then
+                    if [[ "$escaped" == true ]]; then
+                        escaped=false
+                    elif [[ "$char" == $'\\' ]]; then
+                        escaped=true
+                    elif [[ "$char" == '/' ]]; then
+                        in_regex=false
+                    fi
+                    index=$((index + 1))
+                    continue
+                fi
+                if [[ "$escaped" == true ]]; then
+                    escaped=false
+                    token_start=false
+                    index=$((index + 1))
+                    continue
+                fi
+                if [[ "$char" == $'\\' ]]; then
+                    escaped=true
+                    token_start=false
+                    index=$((index + 1))
+                    continue
+                fi
+                if [[ "$pattern_class" == true ]]; then
+                    if [[ "$char" == ']' ]]; then
+                        pattern_class=false
+                    fi
+                    token_start=false
+                    index=$((index + 1))
+                    continue
+                fi
+                if [[ "$char" == '[' && ( "$token_start" != true || $paren_depth -gt 0 ) ]]; then
+                    pattern_class=true
+                    token_start=false
+                    index=$((index + 1))
+                    continue
+                fi
+                if [[ "$char" == '/' && ( "$token_start" == true || "$previous_char" =~ [[:space:]] || "$previous_char" == '!' ) ]]; then
+                    in_regex=true
+                    index=$((index + 1))
+                    continue
+                fi
+                if [[ "$char" == '(' ]]; then
+                    paren_depth=$((paren_depth + 1))
+                elif [[ "$char" == ')' ]] && (( paren_depth > 0 )); then
+                    paren_depth=$((paren_depth - 1))
+                fi
+                if (( paren_depth == 0 )); then
+                    if [[ "$char" =~ [[:space:]] || "$char" == '|' || "$char" == '&' || "$negation_operator" == true || "${input:index:2}" == '=>' ]]; then
+                        token_start=true
+                    elif [[ "$char" == '[' || "$char" == '{' ]] && [[ "$token_start" == true ]]; then
+                        if [[ "$char" == '[' ]]; then delimiters+=(']'); else delimiters+=('}'); fi
+                        token_start=true
+                    elif [[ "$char" == ']' || "$char" == '}' ]]; then
+                        close="${delimiters[${#delimiters[@]}-1]}"
+                        [[ "$char" == "$close" ]] || return 2
+                        unset 'delimiters[${#delimiters[@]}-1]'
+                        delimiters=("${delimiters[@]}")
+                        token_start=false
+                    else
+                        token_start=false
+                    fi
+                else
+                    token_start=false
+                fi
                 index=$((index + 1))
             done
-            (( index < length )) || return 1
-            content="${input:start:index-start}"
+            (( ${#delimiters[@]} == 0 )) || return 2
+            [[ "$in_regex" != true && "$escaped" != true ]] || return 2
+            _exec_consume_repetition_suffix "$input" index || return 2
+            _exec_require_lex_boundary "$input" "$index" || return 2
+            output+=("${input:start:index-start}")
+            continue
+        fi
+        if [[ "$char" == '/' ]]; then
+            start=$index
             index=$((index + 1))
-            content="${content#${content%%[![:space:]]*}}"
-            [[ -n "$content" ]] || return 1
-            directive_items=()
-            read -r -a directive_items <<< "$content"
-            ((${#directive_items[@]} > 0)) || return 1
-            _exec_parse_modifiers "${directive_items[0]}" directive_e directive_a directive_r directive_depth || return 1
-            modifier="${directive_items[0]}"
-            directive_items=("${directive_items[@]:1}")
-            ((${#directive_items[@]} > 0)) || return 1
-            for item in "${directive_items[@]}"; do
-                [[ "$item" == -* && "$item" != '-' && "$item" != /*/ ]] || return 1
-                if [[ "$directive_r" == true ]]; then
-                    optional_ref+=("$item")
-                    value_ref+=("")
-                    recursive_ref+=("$directive_depth")
-                    last_optional_index=$((${#optional_ref[@]} - 1))
+            escaped=false
+            local regex_closed=false
+            while (( index < length )); do
+                char="${input:index:1}"
+                if [[ "$escaped" == true ]]; then
+                    escaped=false
+                elif [[ "$char" == $'\\' ]]; then
+                    escaped=true
+                elif [[ "$char" == '/' ]]; then
+                    index=$((index + 1))
+                    regex_closed=true
+                    break
                 fi
-                if [[ "$directive_e" == true ]]; then
-                    ensure_ref+=("$item")
-                    if [[ "$directive_r" == true ]]; then
-                        ensure_recursive_ref+=("$directive_depth")
-                    else
-                        ensure_recursive_ref+=(false)
-                    fi
-                fi
+                index=$((index + 1))
             done
+            [[ "$regex_closed" == true ]] || return 2
+            _exec_consume_repetition_suffix "$input" index || return 2
+            _exec_require_lex_boundary "$input" "$index" || return 2
+            output+=("${input:start:index-start}")
+            continue
+        fi
+        if [[ "$char" == '<' ]]; then
+            start=$index
+            index=$((index + 1))
+            while (( index < length )) && [[ "${input:index:1}" != '>' ]]; do
+                index=$((index + 1))
+            done
+            (( index < length )) || return 2
+            index=$((index + 1))
+            _exec_consume_repetition_suffix "$input" index || return 2
+            _exec_require_lex_boundary "$input" "$index" || return 2
+            output+=("${input:start:index-start}")
+            continue
+        fi
+        if [[ "$char" == '|' || "$char" == '&' ]]; then
+            output+=("$char")
+            index=$((index + 1))
+            continue
+        fi
+        if _exec_is_negation_operator "$input" "$index"; then
+            output+=("!")
+            index=$((index + 1))
+            continue
+        fi
+        if [[ "${input:index:2}" == '=>' ]]; then
+            output+=('=>')
+            index=$((index + 2))
             continue
         fi
         start=$index
+        local paren_depth=0 previous_char pattern_class=false
+        escaped=false
         while (( index < length )); do
             char="${input:index:1}"
-            [[ "$char" =~ [[:space:]] || "$char" == '{' || "$char" == '}' ]] && break
-            index=$((index + 1))
-        done
-        item="${input:start:index-start}"
-        [[ -n "$item" ]] || return 1
-        if [[ "$item" == -* || "$item" == '!'* ]]; then
-            optional_ref+=("$item")
-            value_ref+=("")
-            recursive_ref+=(false)
-            last_optional_index=$((${#optional_ref[@]} - 1))
-        else
-            # A non-option pattern immediately after an option binds as that
-            # option's required value pattern; it is not a free-standing item.
-            (( last_optional_index >= 0 )) || return 1
-            [[ "${optional_ref[last_optional_index]}" == -* && "${optional_ref[last_optional_index]}" != '--' ]] || return 1
-            [[ -z "${value_ref[last_optional_index]}" ]] || return 1
-            _exec_parse_file_mode "$item" parsed_item parsed_mode parsed_minimum
-            if [[ "$parsed_item" =~ ^${_EXEC_SECTION_SIGN}1$ ]]; then
-                value_ref[last_optional_index]='*'
-                value_mode_ref[last_optional_index]="$parsed_mode"
-                value_minimum_ref[last_optional_index]="$parsed_minimum"
-                value_is_count_ref[last_optional_index]=true
-            else
-                _exec_valid_pattern "$parsed_item" || return 1
-                value_ref[last_optional_index]="$parsed_item"
-                value_mode_ref[last_optional_index]="$parsed_mode"
-                value_minimum_ref[last_optional_index]="$parsed_minimum"
-                value_is_count_ref[last_optional_index]=false
+            previous_char="${input:index-1:1}"
+            negation_operator=false
+            if _exec_is_negation_operator "$input" "$index"; then
+                negation_operator=true
             fi
-            last_optional_index=-1
-        fi
-    done
-    return 0
-}
-
-_exec_output_add() {
-    local args_name="$1" paths_name="$2" modes_name="$3" minimums_name="$4" groups_name="$5"
-    local value="$6" expands="$7" mode="$8" minimum="$9" group="${10}"
-    local -n args_ref="$args_name" paths_ref="$paths_name" modes_ref="$modes_name" minimums_ref="$minimums_name" groups_ref="$groups_name"
-    args_ref+=("$value")
-    paths_ref+=("$expands")
-    modes_ref+=("$mode")
-    minimums_ref+=("$minimum")
-    groups_ref+=("$group")
-    _EXEC_OUTPUT_OPTION_IDS+=("$_EXEC_OUTPUT_OPTION_ID")
-    _EXEC_OUTPUT_OPTION_VALUES+=("$_EXEC_OUTPUT_IS_OPTION_VALUE")
-    _EXEC_OUTPUT_OPTION_ID=""
-    _EXEC_OUTPUT_IS_OPTION_VALUE=false
-}
-
-_exec_option_supplies_literal() {
-    local option="$1" value="$2" index
-    [[ "$option" == "$value" ]] && return 0
-    if [[ "$option" =~ ^-[[:alnum:]]$ && "$value" == -?* && "$value" != --* ]]; then
-        for ((index=1; index<${#value}; index++)); do
-            [[ "${value:index:1}" == "${option:1:1}" ]] && return 0
-        done
-    fi
-    return 1
-}
-
-_exec_compile_rule() {
-    local rule="$1" body raw suffix close="" collecting="" rule_policy=allow
-    local index item item_index key rule_index ensure_index token command_pattern command_recursive command_depth modifier parsed_token parsed_mode parsed_minimum group_content recursive_markers directive_e directive_a directive_r directive_depth
-    local -a raw_tokens=() tokens=() token_types=() token_values=() token_file_modes=() token_file_minimums=() token_file_expands=()
-    local -a group_items=() ensure_items=() group_value_patterns=() group_recursive=() ensure_recursive=() group_value_modes=() group_value_minimums=() group_value_is_count=()
-
-    approval_rule_split_suffix "$rule" body suffix || return 1
-    case "$suffix" in
-        exec) ;;
-        deny) rule_policy=deny ;;
-        propose) rule_policy=propose ;;
-        *) return 1 ;;
-    esac
-    read -r -a raw_tokens <<< "$body"
-    if ((${#raw_tokens[@]} == 0)); then
-        return 1
-    fi
-
-    # Keep whitespace-separated contents of {...} and [...] as one rule token.
-    for raw in "${raw_tokens[@]}"; do
-        if [[ -n "$collecting" ]]; then
-            collecting+=" $raw"
-            if [[ "$close" == '}' ]]; then
-                if [[ "$raw" == *\} || "$raw" == *\}:* ]]; then
-                    tokens+=("$collecting")
-                    collecting=""
-                    close=""
+            if [[ "$escaped" == true ]]; then
+                escaped=false
+                index=$((index + 1))
+                continue
+            fi
+            if [[ "$char" == $'\\' ]]; then
+                escaped=true
+                index=$((index + 1))
+                continue
+            fi
+            if [[ "$pattern_class" == true ]]; then
+                if [[ "$char" == ']' ]]; then
+                    pattern_class=false
                 fi
-            elif [[ "$raw" == *"$close" ]]; then
-                tokens+=("$collecting")
-                collecting=""
-                close=""
+                index=$((index + 1))
+                continue
             fi
-        elif [[ "$raw" == \[* ]]; then
-            if [[ "$raw" == *\] ]]; then
-                tokens+=("$raw")
-            else
-                collecting="$raw"
-                close=']'
+            if [[ "$char" == '[' ]]; then
+                pattern_class=true
+                index=$((index + 1))
+                continue
             fi
-        elif [[ "$raw" == \{* ]]; then
-            if [[ "$raw" == *\} || "$raw" == *\}:* ]]; then
-                tokens+=("$raw")
-            else
-                collecting="$raw"
-                close='}'
-            fi
-        else
-            tokens+=("$raw")
-        fi
-    done
-    if [[ -n "$collecting" ]] || ((${#tokens[@]} == 0)); then
-        return 1
-    fi
-    command_pattern="${tokens[0]}"
-    command_recursive=false
-    command_depth=0
-    if [[ "$command_pattern" == \{*\} ]]; then
-        group_items=()
-        read -r -a group_items <<< "${command_pattern:1:${#command_pattern}-2}"
-        if ((${#group_items[@]} != 2)); then
-            return 1
-        fi
-        _exec_parse_modifiers "${group_items[0]}" directive_e directive_a directive_r directive_depth || return 1
-        [[ "$directive_r" == true ]] || return 1
-        command_pattern="${group_items[1]}"
-        command_recursive=true
-        command_depth="$directive_depth"
-    fi
-    if ! _exec_valid_pattern "$command_pattern"; then
-        return 1
-    fi
-
-    # Compile tokens to typed elements in temporary arrays. Reject malformed
-    # rules before publishing anything to the live matcher.
-    for ((index=1; index<${#tokens[@]}; index++)); do
-        token="${tokens[index]}"
-        if [[ "$token" == \[*\] ]]; then
-            token_types+=(group)
-            token_values+=("")
-            token_file_modes+=(none)
-            token_file_minimums+=(0)
-            token_file_expands+=(false)
-            group_items=() ensure_items=() group_value_patterns=() group_recursive=() ensure_recursive=() group_value_modes=() group_value_minimums=()
-            if ! _exec_option_group_parse "${token:1:${#token}-2}" group_items ensure_items group_value_patterns group_recursive ensure_recursive group_value_modes group_value_minimums group_value_is_count; then
-                printf '[DEBUG] Invalid exec option group: %s\n' "$token" >&2
-                return 1
-            fi
-            for item in "${group_items[@]}"; do
-                if [[ "$item" == '!'* ]]; then
-                    item="${item#!}"
-                fi
-                if [[ -z "$item" ]] || ! _exec_valid_pattern "$item"; then
-                    return 1
-                fi
-            done
-            continue
-        elif [[ "$token" == \{*\}:* || "$token" == \{*\} ]]; then
-            group_content="${token#\{}"
-            group_content="${group_content%%\}*}"
-            group_items=()
-            read -r -a group_items <<< "$group_content"
-            ((${#group_items[@]} > 1)) || return 1
-            _exec_parse_modifiers "${group_items[0]}" directive_e directive_a directive_r directive_depth || return 1
-            group_items=("${group_items[@]:1}")
-            if [[ "$token" == *\}:* ]]; then
-                _exec_parse_file_mode "x:${token##*:}" parsed_token parsed_mode parsed_minimum
-            else
-                parsed_mode=none
-                parsed_minimum=0
-            fi
-            for item in "${group_items[@]}"; do
-                _exec_valid_pattern "$item" || return 1
-            done
-            token_types+=(directive)
-            token_values+=("${group_items[*]}")
-            token_file_modes+=("$parsed_mode")
-            token_file_minimums+=("$parsed_minimum")
-            token_file_expands+=(false)
-            continue
-        else
-            _exec_parse_file_mode "$token" parsed_token parsed_mode parsed_minimum
-            token="$parsed_token"
-        fi
-        if [[ "$token" =~ ^${_EXEC_SECTION_SIGN}([0-9]+)$ ]]; then
-            token_types+=(count)
-            token_values+=("${BASH_REMATCH[1]}")
-            token_file_modes+=("$parsed_mode")
-            token_file_minimums+=("$parsed_minimum")
-            token_file_expands+=(false)
-            if ((${#BASH_REMATCH[1]} > 6)); then
-                return 1
-            fi
-        elif [[ "$token" == "${_EXEC_SECTION_SIGN}*" || "$token" == "${_EXEC_SECTION_SIGN}+" ]]; then
-            token_types+=(rest)
-            token_values+=("$token")
-            token_file_modes+=("$parsed_mode")
-            token_file_minimums+=("$parsed_minimum")
-            token_file_expands+=(false)
-        elif [[ "$token" =~ ^%([0-9]+)$ ]]; then
-            token_types+=(pathcount)
-            token_values+=("${BASH_REMATCH[1]}")
-            token_file_modes+=("$parsed_mode")
-            token_file_minimums+=("$parsed_minimum")
-            token_file_expands+=(true)
-            if ((${#BASH_REMATCH[1]} > 6)); then
-                return 1
-            fi
-        elif [[ "$token" == '%*' || "$token" == '%+' ]]; then
-            token_types+=(pathrest)
-            token_values+=("$token")
-            token_file_modes+=("$parsed_mode")
-            token_file_minimums+=("$parsed_minimum")
-            token_file_expands+=(true)
-        else
-            if ! _exec_valid_pattern "$token"; then
-                return 1
-            fi
-            token_types+=(string)
-            token_values+=("$token")
-            token_file_modes+=("$parsed_mode")
-            token_file_minimums+=("$parsed_minimum")
-            token_file_expands+=(false)
-        fi
-    done
-
-    # Publish only a complete compiled rule.
-    rule_index=${#_EXEC_RULE_COMMANDS[@]}
-    _EXEC_RULE_COMMANDS+=("$command_pattern")
-    _EXEC_RULE_COMMAND_RECURSIVE+=("$command_recursive")
-    _EXEC_RULE_COMMAND_DEPTH+=("$command_depth")
-    recursive_markers="$command_recursive"
-    _EXEC_RULE_COUNTS+=("${#token_types[@]}")
-    _EXEC_RULE_POLICIES+=("$rule_policy")
-    for ((index=0; index<${#token_types[@]}; index++)); do
-        key="$rule_index,$index"
-        _EXEC_RULE_TYPES["$key"]="${token_types[index]}"
-        _EXEC_RULE_VALUES["$key"]="${token_values[index]}"
-        _EXEC_RULE_FILE_MODES["$key"]="${token_file_modes[index]}"
-        _EXEC_RULE_FILE_MINIMUMS["$key"]="${token_file_minimums[index]}"
-        _EXEC_RULE_FILE_EXPANDS["$key"]="${token_file_expands[index]}"
-        if [[ "${token_types[index]}" == group ]]; then
-            group_items=() ensure_items=() group_value_patterns=() group_recursive=() ensure_recursive=() group_value_modes=() group_value_minimums=()
-            if ! _exec_option_group_parse "${tokens[index+1]:1:${#tokens[index+1]}-2}" group_items ensure_items group_value_patterns group_recursive ensure_recursive group_value_modes group_value_minimums group_value_is_count; then
-                printf '[DEBUG] Invalid exec option group during rule publication: %s\n' "${tokens[index+1]}" >&2
-                return 1
-            fi
-            _EXEC_RULE_GROUP_COUNTS["$key"]="${#group_items[@]}"
-            for ((item_index=0; item_index<${#group_items[@]}; item_index++)); do
-                _EXEC_RULE_GROUP_ITEMS["$key,$item_index"]="${group_items[item_index]}"
-                _EXEC_RULE_GROUP_RECURSIVE["$key,$item_index"]="${group_recursive[item_index]:-false}"
-                if [[ -n "${group_value_patterns[item_index]:-}" ]]; then
-                    _EXEC_RULE_GROUP_VALUE_PATTERNS["$key,$item_index"]="${group_value_patterns[item_index]}"
-                    _EXEC_RULE_GROUP_VALUE_FILE_MODES["$key,$item_index"]="${group_value_modes[item_index]:-none}"
-                    _EXEC_RULE_GROUP_VALUE_IS_COUNT["$key,$item_index"]="${group_value_is_count[item_index]:-false}"
-                    _EXEC_RULE_GROUP_VALUE_FILE_MINIMUMS["$key,$item_index"]="${group_value_minimums[item_index]:-0}"
-                fi
-            done
-            _EXEC_RULE_ENSURE_COUNTS["$key"]="${#ensure_items[@]}"
-            for ((item_index=0; item_index<${#ensure_items[@]}; item_index++)); do
-                _EXEC_RULE_ENSURE_ITEMS["$key,$item_index"]="${ensure_items[item_index]}"
-                _EXEC_RULE_ENSURE_RECURSIVE["$key,$item_index"]="${ensure_recursive[item_index]:-false}"
-            done
-        elif [[ "${token_types[index]}" == directive ]]; then
-            group_items=()
-            read -r -a group_items <<< "${tokens[index+1]:1:${#tokens[index+1]}-2}"
-            _exec_parse_modifiers "${group_items[0]}" directive_e directive_a directive_r directive_depth || return 1
-            _EXEC_RULE_DIRECTIVE_E["$key"]="$directive_e"
-            _EXEC_RULE_DIRECTIVE_A["$key"]="$directive_a"
-            _EXEC_RULE_DIRECTIVE_R["$key"]="$directive_r"
-            _EXEC_RULE_DIRECTIVE_DEPTH["$key"]="$directive_depth"
-        fi
-    done
-    for ((index=0; index<${#token_types[@]}; index++)); do
-        key="$rule_index,$index"
-        case "${token_types[index]}" in
-            matchgroup) recursive_markers=true ;;
-            directive)
-                if [[ "${_EXEC_RULE_DIRECTIVE_R[$key]:-false}" == true ]]; then
-                    recursive_markers=true
-                fi
-                ;;
-            group)
-                for ((item_index=0; item_index<${_EXEC_RULE_GROUP_COUNTS[$key]:-0}; item_index++)); do
-                    if [[ "${_EXEC_RULE_GROUP_RECURSIVE[$key,$item_index]:-false}" != false ]]; then
-                        recursive_markers=true
-                    fi
-                done
-                for ((item_index=0; item_index<${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}; item_index++)); do
-                    if [[ "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$item_index]:-false}" != false ]]; then
-                        recursive_markers=true
-                    fi
-                done
-                ;;
-        esac
-    done
-    _EXEC_RULE_HAS_RECURSIVE_MARKERS+=("$recursive_markers")
-    return 0
-}
-
-_exec_load_approval_rules() {
-    if [[ "$_EXEC_APPROVAL_RULES_LOADED" == true ]]; then
-        return 0
-    fi
-
-    # Execution only consumes the cache prepared by maia approve. It does not
-    # inspect source approval/definition files or compile grants.
-    local session_path cache_file rule
-    session_path="$(resolve_session_path)"
-    if [[ -z "$session_path" ]]; then
-        return 1
-    fi
-    cache_file="$session_path/exec-approval.rules"
-    if [[ -f "$cache_file" ]]; then
-        while IFS= read -r rule || [[ -n "$rule" ]]; do
-            approval_rule_parse_line "$rule" rule || continue
-            _exec_compile_rule "$rule" || true
-        done < "$cache_file" || return 1
-    fi
-    _EXEC_APPROVAL_RULES_LOADED=true
-}
-
-_exec_option_denied() {
-    local rule_index="$1" token_index="$2" value="$3" key count item i j char status
-    key="$rule_index,$token_index"
-    count="${_EXEC_RULE_GROUP_COUNTS[$key]:-0}"
-    for ((i=0; i<count; i++)); do
-        item="${_EXEC_RULE_GROUP_ITEMS[$key,$i]}"
-        if [[ "$item" != '!'* ]]; then
-            continue
-        fi
-        item="${item#!}"
-        if _exec_match_pattern "$item" "$value"; then
-            return 0
-        else
-            status=$?
-            if (( status == 2 )); then
-                return 2
-            fi
-        fi
-        # A denied single short flag also denies a cluster containing it.
-        if [[ "$item" =~ ^-[[:alnum:]]$ && "$value" == -?* && "$value" != --* ]]; then
-            for ((j=1; j<${#value}; j++)); do
-                char="-${value:j:1}"
-                if [[ "$item" == "$char" ]]; then
-                    return 0
-                fi
-            done
-        fi
-    done
-    return 1
-}
-
-_exec_option_allowed() {
-    local rule_index="$1" token_index="$2" value="$3" next_value="${4:-}" next_present="${5:-false}"
-    local key count item i j char found status ensure_count value_pattern
-    key="$rule_index,$token_index"
-    count="${_EXEC_RULE_GROUP_COUNTS[$key]:-0}"
-    ensure_count="${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}"
-    _EXEC_OPTION_VALUE_PATTERN=""
-    _EXEC_OPTION_VALUE_FILE_MODE=none
-    _EXEC_OPTION_VALUE_FILE_MINIMUM=0
-    _EXEC_OPTION_VALUE_FILE_GROUP=""
-    _EXEC_OPTION_RECURSIVE=false
-
-    for ((i=0; i<count; i++)); do
-        item="${_EXEC_RULE_GROUP_ITEMS[$key,$i]}"
-        if [[ "$item" == '!'* ]]; then
-            continue
-        fi
-        if _exec_match_pattern "$item" "$value"; then
-            value_pattern="${_EXEC_RULE_GROUP_VALUE_PATTERNS[$key,$i]:-}"
-            if [[ -n "$value_pattern" ]]; then
-                [[ "$next_present" == true ]] || return 1
-                if [[ "${_EXEC_RULE_GROUP_VALUE_IS_COUNT[$key,$i]:-false}" == true ]] && _exec_is_option_like "$next_value"; then
-                    return 1
-                fi
-                if ! _exec_match_pattern "$value_pattern" "$next_value"; then
-                    status=$?
-                    (( status == 2 )) && return 2
-                    return 1
-                fi
-                _EXEC_OPTION_VALUE_PATTERN="$value_pattern"
-                _EXEC_OPTION_VALUE_FILE_MODE="${_EXEC_RULE_GROUP_VALUE_FILE_MODES[$key,$i]:-none}"
-                _EXEC_OPTION_VALUE_FILE_MINIMUM="${_EXEC_RULE_GROUP_VALUE_FILE_MINIMUMS[$key,$i]:-0}"
-                _EXEC_OPTION_VALUE_FILE_GROUP="$token_index:$i"
-            fi
-            [[ "${_EXEC_RULE_GROUP_RECURSIVE[$key,$i]:-false}" != false ]] && _EXEC_OPTION_RECURSIVE="${_EXEC_RULE_GROUP_RECURSIVE[$key,$i]}"
-            return 0
-        else
-            status=$?
-            if (( status == 2 )); then
-                return 2
-            fi
-        fi
-    done
-
-    # Ensured long options are matched as complete arguments.
-    for ((i=0; i<ensure_count; i++)); do
-        item="${_EXEC_RULE_ENSURE_ITEMS[$key,$i]}"
-        if [[ "$item" == "$value" ]]; then
-            [[ "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$i]:-false}" != false ]] && _EXEC_OPTION_RECURSIVE="${_EXEC_RULE_ENSURE_RECURSIVE[$key,$i]}"
-            return 0
-        fi
-    done
-
-    # A short-option cluster is accepted only when every single-letter option
-    # is explicitly allowed or ensured in this group. Long options are matched whole.
-    if [[ "$value" != -?* || "$value" == --* ]]; then
-        return 1
-    fi
-    for ((i=1; i<${#value}; i++)); do
-        char="-${value:i:1}"
-        found=false
-        for ((j=0; j<count; j++)); do
-            item="${_EXEC_RULE_GROUP_ITEMS[$key,$j]}"
-            if [[ "$item" == "$char" ]]; then
-                # Options with a separate required value must be supplied as
-                # their own argv element, not embedded in a short-option cluster.
-                [[ -z "${_EXEC_RULE_GROUP_VALUE_PATTERNS[$key,$j]:-}" ]] || return 1
-                found=true
-                [[ "${_EXEC_RULE_GROUP_RECURSIVE[$key,$j]:-false}" != false ]] && _EXEC_OPTION_RECURSIVE="${_EXEC_RULE_GROUP_RECURSIVE[$key,$j]}"
+            if (( paren_depth == 0 )) && [[ "$char" =~ [[:space:]] || "$char" == '|' || "$char" == '&' || "$negation_operator" == true ]]; then
                 break
             fi
+            if (( paren_depth == 0 )) && [[ "${input:index:2}" == '=>' ]]; then break; fi
+            if [[ "$char" == '(' ]]; then
+                paren_depth=$((paren_depth + 1))
+            elif [[ "$char" == ')' ]] && (( paren_depth > 0 )); then
+                paren_depth=$((paren_depth - 1))
+            fi
+            index=$((index + 1))
         done
-        if [[ "$found" != true ]]; then
-            for ((j=0; j<ensure_count; j++)); do
-                item="${_EXEC_RULE_ENSURE_ITEMS[$key,$j]}"
-                if [[ "$item" == "$char" ]]; then
-                    found=true
-                    [[ "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$j]:-false}" != false ]] && _EXEC_OPTION_RECURSIVE="${_EXEC_RULE_ENSURE_RECURSIVE[$key,$j]}"
-                    break
-                fi
-            done
+        if (( index == start )) || [[ "$escaped" == true ]]; then
+            return 2
         fi
-        if [[ "$found" != true ]]; then
-            return 1
-        fi
+        output+=("${input:start:index-start}")
     done
     return 0
 }
 
-_exec_is_option_like() {
-    if [[ "$1" == -?* && "$1" != '-' ]]; then
+_exec_add_implication() {
+    local implication="$1" implications_name="$2" item
+    local -n implications="$implications_name"
+    for item in "${implications[@]}"; do
+        if [[ "$item" == "$implication" ]]; then
+            return 0
+        fi
+    done
+    implications+=("$implication")
+}
+
+_exec_remove_implication() {
+    local implication="$1" implications_name="$2" item
+    local -n implications="$implications_name"
+    local -a kept=()
+    for item in "${implications[@]}"; do
+        case "$implication:$item" in
+            R:R*|F:F*) ;;
+            *)
+                if [[ "$item" != "$implication" ]]; then
+                    kept+=("$item")
+                fi
+                ;;
+        esac
+    done
+    implications=("${kept[@]}")
+}
+
+_exec_normalize_count() {
+    local value="$1" output_name="$2" normalized
+    local -n output_ref="$output_name"
+    [[ "$value" =~ ^[0-9]+$ ]] || return 1
+    normalized="$value"
+    while [[ ${#normalized} -gt 1 && "${normalized:0:1}" == 0 ]]; do
+        normalized="${normalized:1}"
+    done
+    if ((${#normalized} > 10)); then
+        return 1
+    fi
+    if (( 10#$normalized > 2147483647 )); then
+        return 1
+    fi
+    output_ref="$normalized"
+}
+
+_exec_apply_implications() {
+    local expression="$1" implications_name="$2" index=0 length=${#1} item digits normalized
+    (( length > 0 )) || return 2
+    while (( index < length )); do
+        case "${expression:index:1}" in
+            H|O|S)
+                item="${expression:index:1}"
+                index=$((index + 1))
+                _exec_add_implication "$item" "$implications_name"
+                ;;
+            R|F)
+                item="${expression:index:1}"
+                index=$((index + 1))
+                digits=""
+                while (( index < length )) && [[ "${expression:index:1}" =~ [0-9] ]]; do
+                    digits+="${expression:index:1}"
+                    index=$((index + 1))
+                done
+                if [[ "$item" == F && -z "$digits" ]]; then
+                    return 2
+                fi
+                if [[ -n "$digits" ]]; then
+                    _exec_normalize_count "$digits" normalized || return 2
+                    digits="$normalized"
+                fi
+                _exec_add_implication "$item$digits" "$implications_name"
+                ;;
+            P)
+                item="${expression:index:2}"
+                case "$item" in
+                    Pl|Pr|Pw|Pa)
+                        index=$((index + 2))
+                        _exec_add_implication "$item" "$implications_name"
+                        ;;
+                    *) return 2 ;;
+                esac
+                ;;
+            *) return 2 ;;
+        esac
+    done
+}
+
+_exec_withdraw_implications() {
+    local expression="$1" implications_name="$2"
+    local -a withdrawn=()
+    _exec_apply_implications "$expression" withdrawn || return 2
+    local implication
+    for implication in "${withdrawn[@]}"; do
+        _exec_remove_implication "$implication" "$implications_name"
+    done
+}
+
+_exec_type_matches() {
+    local type_name="$1" token="$2" function_name item message status
+    shift 2
+    local -a effective_implications=()
+    for item in "$@"; do
+        case "$item" in
+            H|S|F*) ;;
+            *) effective_implications+=("$item") ;;
+        esac
+    done
+    function_name="maia_command_type_${type_name//:/_}"
+    if message="$("$function_name" "$token" "${effective_implications[@]}" 2>&1 >/dev/null)"; then
+        return 0
+    else
+        status=$?
+    fi
+    if (( status == 2 )) && [[ -n "$message" ]]; then
+        _EXEC_TYPE_DENIAL_MESSAGES+=("$message")
+    fi
+    return "$status"
+}
+
+maia_command_type_arg() { return 0; }
+maia_command_type_argument() { return 0; }
+maia_command_type_option() { [[ "$1" == -* && "$1" != '-' ]]; }
+maia_command_type_short_opt() { [[ "$1" =~ ^-[[:alnum:]]$ ]]; }
+maia_command_type_long_opt() { [[ "$1" =~ ^--[[:alnum:]][[:alnum:]-]*$ ]]; }
+maia_command_type_operand() {
+    local token="$1" implication
+    shift
+    for implication in "$@"; do
+        if [[ "$implication" == O ]]; then
+            return 0
+        fi
+    done
+    if [[ "$token" != -* || "$token" == '-' ]]; then
+        return 0
+    fi
+    return 1
+}
+maia_command_type_path() { maia_command_type_operand "$@"; }
+maia_command_type_path_list() { maia_command_type_operand "$@"; }
+maia_command_type_path_read() { maia_command_type_operand "$@"; }
+maia_command_type_path_write() { maia_command_type_operand "$@"; }
+maia_command_type_path_append() { maia_command_type_operand "$@"; }
+
+_exec_implication_value() {
+    local prefix="$1" implications_name="$2" item value selected=""
+    local -n implications="$implications_name"
+    for item in "${implications[@]}"; do
+        if [[ "$prefix" == R && "$item" == R* ]]; then
+            value="${item#R}"
+            if [[ -z "$value" ]]; then
+                selected=unlimited
+            elif [[ "$selected" != unlimited ]] && { [[ -z "$selected" ]] || (( value > selected )); }; then
+                selected="$value"
+            fi
+        elif [[ "$prefix" == F && "$item" == F* ]]; then
+            value="${item#F}"
+            if [[ -z "$value" ]]; then
+                value=1
+            fi
+            if [[ -z "$selected" ]] || (( value > selected )); then
+                selected="$value"
+            fi
+        elif [[ "$item" == "$prefix" ]]; then
+            selected="$item"
+        fi
+    done
+    if [[ -n "$selected" ]]; then
+        if [[ "$prefix" == R && "$selected" == unlimited ]]; then
+            printf 'R\n'
+        elif [[ "$prefix" == R || "$prefix" == F ]]; then
+            printf '%s%s\n' "$prefix" "$selected"
+        else
+            printf '%s\n' "$selected"
+        fi
         return 0
     fi
     return 1
 }
 
-# Ordered deterministic matcher. An option group consumes consecutive allowed
-# entries. A nonmatching argument is left for the next rule element. Path-rest
-# slots stop at option-like arguments unless option termination has been matched.
-_exec_rule_matches() {
-    local rule_index="$1" command="$2" arg_index=0 token_index key type value count i status
-    local dash_mode=false item option_count ensure_count ensure_index ensure_seen next_value next_present option_value_pattern
-    local pattern_index matched_pattern option_id matched_file_mode matched_file_minimum
-    shift 2
-    local -a call_args=("$@") output_args=() output_paths=() output_file_modes=() output_file_minimums=() output_file_groups=() output_option_ids=() output_option_values=()
-    local -A seen_ensures=()
-    _EXEC_MATCHED_ARGS=()
-    _EXEC_MATCHED_PATH_FLAGS=()
-    _EXEC_MATCHED_FILE_MODES=()
-    _EXEC_MATCHED_FILE_MINIMUMS=()
-    _EXEC_MATCHED_FILE_GROUPS=()
-    _EXEC_OUTPUT_OPTION_IDS=()
-    _EXEC_OUTPUT_OPTION_VALUES=()
-    _EXEC_OUTPUT_OPTION_ID=""
-    _EXEC_OUTPUT_IS_OPTION_VALUE=false
-    _EXEC_MATCHED_OPTION_IDS=()
-    _EXEC_MATCHED_OPTION_VALUES=()
-    _EXEC_MATCHED_RECURSIVE=false
-    _EXEC_MATCHED_RECURSIVE_DEPTH=0
-
-    if ! _exec_match_pattern "${_EXEC_RULE_COMMANDS[rule_index]}" "$command"; then
-        return 1
-    fi
-    [[ "${_EXEC_RULE_COMMAND_RECURSIVE[rule_index]:-false}" == true ]] && _exec_note_recursive "${_EXEC_RULE_COMMAND_DEPTH[rule_index]:-unlimited}"
-
-    for ((token_index=0; token_index<${_EXEC_RULE_COUNTS[rule_index]}; token_index++)); do
-        key="$rule_index,$token_index"
-        type="${_EXEC_RULE_TYPES[$key]}"
-        value="${_EXEC_RULE_VALUES[$key]}"
-        matched_file_mode="${_EXEC_RULE_FILE_MODES[$key]:-none}"
-        matched_file_minimum="${_EXEC_RULE_FILE_MINIMUMS[$key]:-0}"
-        case "$type" in
-            inject)
-                ensure_count="${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}"
-                for ((ensure_index=0; ensure_index<ensure_count; ensure_index++)); do
-                    item="${_EXEC_RULE_ENSURE_ITEMS[$key,$ensure_index]}"
-                    _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$item" false none 0 "$token_index"
-                    [[ "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$ensure_index]:-false}" != false ]] && _exec_note_recursive "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$ensure_index]}"
-                done
-                ;;
-            group)
-                seen_ensures=()
-                while (( arg_index < ${#call_args[@]} )); do
-                    value="${call_args[arg_index]}"
-                    if [[ "$dash_mode" == true ]]; then
-                        break
-                    fi
-                    if _exec_option_denied "$rule_index" "$token_index" "$value"; then
-                        return 1
-                    else
-                        status=$?
-                        if (( status == 2 )); then
-                            return 2
-                        fi
-                    fi
-                    next_value=""
-                    next_present=false
-                    if (( arg_index + 1 < ${#call_args[@]} )); then
-                        next_value="${call_args[arg_index+1]}"
-                        next_present=true
-                    fi
-                    if _exec_option_allowed "$rule_index" "$token_index" "$value" "$next_value" "$next_present"; then
-                        option_value_pattern="$_EXEC_OPTION_VALUE_PATTERN"
-                        option_id="$token_index:$arg_index"
-                        _EXEC_OUTPUT_OPTION_ID="$option_id"
-                        _EXEC_OUTPUT_IS_OPTION_VALUE=false
-                        _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" false none 0 "$token_index"
-                        [[ "$_EXEC_OPTION_RECURSIVE" != false ]] && _exec_note_recursive "$_EXEC_OPTION_RECURSIVE"
-                        ensure_count="${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}"
-                        for ((ensure_index=0; ensure_index<ensure_count; ensure_index++)); do
-                            item="${_EXEC_RULE_ENSURE_ITEMS[$key,$ensure_index]}"
-                            if _exec_option_supplies_literal "$item" "$value"; then
-                                seen_ensures["$item"]=1
-                            fi
-                        done
-                        arg_index=$((arg_index + 1))
-                        if [[ -n "$option_value_pattern" ]]; then
-                            _EXEC_OUTPUT_OPTION_ID="$option_id"
-                            _EXEC_OUTPUT_IS_OPTION_VALUE=true
-                            _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "${call_args[arg_index]}" false "$_EXEC_OPTION_VALUE_FILE_MODE" "$_EXEC_OPTION_VALUE_FILE_MINIMUM" "${_EXEC_OPTION_VALUE_FILE_GROUP:-$token_index}"
-                            arg_index=$((arg_index + 1))
-                        fi
-                        if [[ "$value" == '--' ]]; then
-                            dash_mode=true
-                        fi
-                    else
-                        status=$?
-                        if (( status == 2 )); then
-                            return 2
-                        fi
-                        break
-                    fi
-                done
-                ensure_count="${_EXEC_RULE_ENSURE_COUNTS[$key]:-0}"
-                for ((ensure_index=0; ensure_index<ensure_count; ensure_index++)); do
-                    item="${_EXEC_RULE_ENSURE_ITEMS[$key,$ensure_index]}"
-                    if [[ ! -v seen_ensures["$item"] ]]; then
-                        _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$item" false none 0 "$token_index"
-                        [[ "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$ensure_index]:-false}" != false ]] && _exec_note_recursive "${_EXEC_RULE_ENSURE_RECURSIVE[$key,$ensure_index]}"
-                    fi
-                done
-                ;;
-            count)
-                count=$((10#${value}))
-                if (( arg_index + count > ${#call_args[@]} )); then
-                    return 1
-                fi
-                for ((i=0; i<count; i++)); do
-                    value="${call_args[arg_index]}"
-                    if [[ "$dash_mode" != true ]] && _exec_is_option_like "$value"; then
-                        return 1
-                    fi
-                    _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" false "$matched_file_mode" "$matched_file_minimum" "$token_index"
-                    arg_index=$((arg_index + 1))
-                done
-                ;;
-            pathcount)
-                count=$((10#${value}))
-                if (( arg_index + count > ${#call_args[@]} )); then
-                    return 1
-                fi
-                for ((i=0; i<count; i++)); do
-                    value="${call_args[arg_index]}"
-                    if [[ "$dash_mode" != true ]] && _exec_is_option_like "$value"; then
-                        return 1
-                    fi
-                    _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" true "${_EXEC_RULE_FILE_MODES[$key]:-none}" "${_EXEC_RULE_FILE_MINIMUMS[$key]:-0}" "$token_index"
-                    arg_index=$((arg_index + 1))
-                done
-                ;;
-            rest|pathrest)
-                count=0
-                while (( arg_index < ${#call_args[@]} )); do
-                    value="${call_args[arg_index]}"
-                    if [[ "$dash_mode" != true ]] && _exec_is_option_like "$value"; then
-                        break
-                    fi
-                    _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" "${_EXEC_RULE_FILE_EXPANDS[$key]:-false}" "${_EXEC_RULE_FILE_MODES[$key]:-none}" "${_EXEC_RULE_FILE_MINIMUMS[$key]:-0}" "$token_index"
-                    arg_index=$((arg_index + 1))
-                    count=$((count + 1))
-                done
-                if [[ "$value" == "${_EXEC_SECTION_SIGN}+" || "$value" == '%+' ]] && (( count < 1 )); then
-                    return 1
-                fi
-                ;;
-            assume)
-                ;;
-            directive)
-                local directive_e="${_EXEC_RULE_DIRECTIVE_E[$key]:-false}"
-                local directive_a="${_EXEC_RULE_DIRECTIVE_A[$key]:-false}"
-                local directive_r="${_EXEC_RULE_DIRECTIVE_R[$key]:-false}"
-                local directive_depth="${_EXEC_RULE_DIRECTIVE_DEPTH[$key]:-unlimited}"
-                local -a directive_items=()
-                read -r -a directive_items <<< "$value"
-                if [[ "$directive_a" == true ]]; then
-                    for item in "${directive_items[@]}"; do
-                        [[ "$item" == -- ]] && dash_mode=true
-                    done
-                fi
-                if [[ "$directive_e" == true ]]; then
-                    for item in "${directive_items[@]}"; do
-                        _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$item" false "$matched_file_mode" "$matched_file_minimum" "$token_index"
-                        [[ "$directive_r" == true ]] && _exec_note_recursive "$directive_depth"
-                    done
-                elif [[ "$directive_a" != true && "$directive_r" == true ]]; then
-                    if (( arg_index >= ${#call_args[@]} )); then
-                        return 1
-                    fi
-                    value="${call_args[arg_index]}"
-                    matched_pattern=false
-                    for item in "${directive_items[@]}"; do
-                        if _exec_match_pattern "$item" "$value"; then
-                            matched_pattern=true
-                            break
-                        else
-                            status=$?
-                            (( status == 2 )) && return 2
-                        fi
-                    done
-                    [[ "$matched_pattern" == true ]] || return 1
-                    _exec_note_recursive "$directive_depth"
-                    if [[ "$matched_file_mode" == none ]]; then
-                        matched_file_mode=strict
-                    fi
-                    _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" false "$matched_file_mode" "$matched_file_minimum" "$token_index"
-                    arg_index=$((arg_index + 1))
-                fi
-                ;;
-            matchgroup)
-                if (( arg_index >= ${#call_args[@]} )); then
-                    return 1
-                fi
-                value="${call_args[arg_index]}"
-                count="${_EXEC_RULE_GROUP_COUNTS[$key]:-0}"
-                matched_pattern=false
-                matched_file_mode=none
-                matched_file_minimum=0
-                for ((pattern_index=0; pattern_index<count; pattern_index++)); do
-                    if _exec_match_pattern "${_EXEC_RULE_GROUP_ITEMS[$key,$pattern_index]}" "$value"; then
-                        matched_pattern=true
-                        matched_file_mode="${_EXEC_RULE_GROUP_FILE_MODES[$key,$pattern_index]:-none}"
-                        matched_file_minimum="${_EXEC_RULE_GROUP_FILE_MINIMUMS[$key,$pattern_index]:-0}"
-                        break
-                    else
-                        status=$?
-                        (( status == 2 )) && return 2
-                    fi
-                done
-                [[ "$matched_pattern" == true ]] || return 1
-                _exec_note_recursive "${_EXEC_RULE_GROUP_RECURSIVE[$key,$pattern_index]:-unlimited}"
-                _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" false "$matched_file_mode" "$matched_file_minimum" "$token_index"
-                arg_index=$((arg_index + 1))
-                if [[ "$value" == '--' ]]; then
-                    dash_mode=true
-                fi
-                ;;
-            string)
-                if (( arg_index >= ${#call_args[@]} )); then
-                    return 1
-                fi
-                value="${call_args[arg_index]}"
-                if ! _exec_match_pattern "${_EXEC_RULE_VALUES[$key]}" "$value"; then
-                    return 1
-                fi
-                _exec_output_add output_args output_paths output_file_modes output_file_minimums output_file_groups "$value" "${_EXEC_RULE_FILE_EXPANDS[$key]:-false}" "${_EXEC_RULE_FILE_MODES[$key]:-none}" "${_EXEC_RULE_FILE_MINIMUMS[$key]:-0}" "$token_index"
-                arg_index=$((arg_index + 1))
-                if [[ "$value" == '--' ]]; then
-                    dash_mode=true
-                fi
-                ;;
-            *)
-                return 1
-                ;;
-        esac
-    done
-
-    if (( arg_index != ${#call_args[@]} )); then
-        return 1
-    fi
-    _EXEC_MATCHED_ARGS=("${output_args[@]}")
-    _EXEC_MATCHED_PATH_FLAGS=("${output_paths[@]}")
-    _EXEC_MATCHED_FILE_MODES=("${output_file_modes[@]}")
-    _EXEC_MATCHED_FILE_MINIMUMS=("${output_file_minimums[@]}")
-    _EXEC_MATCHED_FILE_GROUPS=("${output_file_groups[@]}")
-    _EXEC_MATCHED_OPTION_IDS=("${_EXEC_OUTPUT_OPTION_IDS[@]}")
-    _EXEC_MATCHED_OPTION_VALUES=("${_EXEC_OUTPUT_OPTION_VALUES[@]}")
-    return 0
-}
-
-# Expand or validate a rule-designated file argument with its declared mode.
+# Expand or validate a path argument with the framework's existing path checker.
 _exec_expand_path_operand() {
     local value="$1" recursive="${2:-nonrecursive}" mode="${3:-none}" expand="${4:-true}"
-    local literal=false match escaped next i workspace_root helper_output status
+    local literal=false match escaped next i workspace_root status
     local -a checked_paths=() check_options=(--minimum 0 --filtered-count _EXEC_EXPANDED_FILTERED_COUNT)
     _EXEC_EXPANDED_PATHS=()
-
     if ((${#value} >= 2)); then
         local first="${value:0:1}" last="${value: -1}"
         if [[ ( "$first" == '"' && "$last" == '"' ) || ( "$first" == "'" && "$last" == "'" ) ]]; then
@@ -927,413 +507,1027 @@ _exec_expand_path_operand() {
             if [[ "$next" == $'\\' ]] && (( i + 1 < ${#value} )); then
                 match="${value:i+1:1}"
                 case "$match" in
-                    '*'|'?'|'['|']'|$'\\')
-                        escaped+="$match"
-                        literal=true
-                        i=$((i + 1))
-                        continue
-                        ;;
+                    '*'|'?'|'['|']'|$'\\') escaped+="$match"; literal=true; i=$((i + 1)); continue ;;
                 esac
             fi
             escaped+="$next"
         done
         value="$escaped"
     fi
-
     workspace_root="$(resolve_workspace_root)"
     [[ -n "$workspace_root" ]] || return 2
-    if [[ "$recursive" != nonrecursive ]]; then
-        check_options+=(--depth "$recursive")
-    fi
-    if [[ "$expand" != true || "$literal" == true ]]; then
-        check_options+=(--no-expand)
-    fi
+    if [[ "$recursive" != nonrecursive ]]; then check_options+=(--depth "$recursive"); fi
+    if [[ "$expand" != true || "$literal" == true ]]; then check_options+=(--no-expand); fi
     _EXEC_EXPANDED_FILTERED_COUNT=0
     if approval_file_expand_and_check_paths checked_paths "$workspace_root" "$mode" "${check_options[@]}" -- "$value"; then
-        :
+        _EXEC_EXPANDED_PATHS=("${checked_paths[@]}")
+        return 0
     else
         status=$?
         case "$status" in
-            1|2|5)
-                # A path that fails a rule's requirements makes that rule a
-                # non-match; it does not make the approval check itself fail.
-                return 1
-                ;;
-            4)
-                # Preserve strict path denial separately from an ordinary
-                # rule non-match so the caller can deny unless another rule allows.
-                return 3
-                ;;
-            *)
-                return 2
-                ;;
+            1|2|5) return 1 ;;
+            4) return 3 ;;
+            *) return 2 ;;
         esac
     fi
-    _EXEC_EXPANDED_PATHS=("${checked_paths[@]}")
+}
+
+_exec_emit_atom() {
+    local token="$1" type_name="$2" output_name="$3" implications_name="$4"
+    local denied_name="$5" filter_count_name="$6" filter_accepted_name="$7" emit_output="${8:-true}"
+    local -n output="$output_name" implications="$implications_name"
+    local -n denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
+    local mode=none recursive=nonrecursive item status filtered=0 minimum=0
+    if [[ "$type_name" == path || "$type_name" == path:* ]]; then
+        if item="$(_exec_implication_value R "$implications_name")"; then
+            recursive="${item#R}"
+            if [[ -z "$recursive" ]]; then
+                recursive=unlimited
+            fi
+        fi
+        if _exec_implication_value S "$implications_name" >/dev/null 2>&1; then
+            mode=strict
+        elif item="$(_exec_implication_value F "$implications_name")"; then
+            mode=filter
+            minimum="${item#F}"
+            if [[ -z "$minimum" ]]; then
+                minimum=1
+            fi
+        fi
+        if _exec_expand_path_operand "$token" "$recursive" "$mode" true; then
+            filtered="${_EXEC_EXPANDED_FILTERED_COUNT:-0}"
+            filter_count=$((filter_count + filtered))
+            filter_accepted=$((filter_accepted + ${#_EXEC_EXPANDED_PATHS[@]}))
+            if [[ "$emit_output" == true ]]; then
+                output+=("${_EXEC_EXPANDED_PATHS[@]}")
+            fi
+            return 0
+        else
+            status=$?
+            case "$status" in
+                1) return 1 ;;
+                2) return 2 ;;
+                3)
+                    denied=true
+                    return 0
+                    ;;
+            esac
+        fi
+    fi
+    if [[ "$emit_output" == true ]]; then
+        output+=("$token")
+    fi
     return 0
 }
 
-# Resolve allow, propose, or deny before running a command. Matching deny rules
-# take precedence over propose rules, then executable grants, then the default.
-# Return nonzero only when the approval check itself could not be completed.
+_exec_insert_virtual_argument() {
+    local args_name="$1" position="$2" token="$3" i count
+    local -n args_ref="$args_name"
+    count=${#args_ref[@]}
+    (( position >= 0 && position <= count )) || return 2
+    args_ref+=("")
+    _EXEC_MATCH_VIRTUAL+=(false)
+    for ((i=count; i>position; i--)); do
+        args_ref[i]="${args_ref[i-1]}"
+        _EXEC_MATCH_VIRTUAL[i]="${_EXEC_MATCH_VIRTUAL[i-1]}"
+    done
+    args_ref[position]="$token"
+    _EXEC_MATCH_VIRTUAL[position]=true
+}
+
+_exec_ast_add() {
+    local type="$1" value="$2" children="$3" minimum="$4" maximum="$5"
+    local types_name="$6" values_name="$7" children_name="$8" minima_name="$9" maxima_name="${10}" output_name="${11}"
+    local -n types="$types_name" values="$values_name" child_lists="$children_name" minima="$minima_name" maxima="$maxima_name" output="$output_name"
+    output=${#types[@]}
+    types+=("$type")
+    values+=("$value")
+    child_lists+=("$children")
+    minima+=("$minimum")
+    maxima+=("$maximum")
+}
+
+_exec_repetition_bounds() {
+    local token="$1" atom_name="$2" minimum_name="$3" maximum_name="$4" normalized atom_value minimum_value=1 maximum_value=1
+    local -n atom_ref="$atom_name" minimum_ref="$minimum_name" maximum_ref="$maximum_name"
+    atom_value="$token"
+    if [[ "$token" == *'...' ]]; then
+        atom_value="${token%'...'}"
+        maximum_value=-1
+    elif [[ "$token" =~ ^(.*)#([0-9]*)\.\.([0-9]*)$ ]]; then
+        atom_value="${BASH_REMATCH[1]}"
+        minimum_value="${BASH_REMATCH[2]}"
+        maximum_value="${BASH_REMATCH[3]}"
+        if [[ -z "$minimum_value" ]]; then
+            minimum_value=0
+        else
+            if ! _exec_normalize_count "$minimum_value" normalized; then
+                return 2
+            fi
+            minimum_value="$normalized"
+        fi
+        if [[ -z "$maximum_value" ]]; then
+            maximum_value=-1
+        else
+            if ! _exec_normalize_count "$maximum_value" normalized; then
+                return 2
+            fi
+            maximum_value="$normalized"
+        fi
+        if (( maximum_value >= 0 && minimum_value > maximum_value )); then
+            return 2
+        fi
+    fi
+    if [[ -z "$atom_value" ]]; then
+        return 2
+    fi
+    atom_ref="$atom_value"
+    minimum_ref="$minimum_value"
+    maximum_ref="$maximum_value"
+    return 0
+}
+
+_exec_parse_sequence() {
+    local tokens_name="$1" index_name="$2" types_name="$3" values_name="$4" children_name="$5" minima_name="$6" maxima_name="$7" root_name="$8"
+    local -n tokens="$tokens_name" index="$index_name" root="$root_name"
+    local -a children=()
+    local child modifier expression token value
+    while (( index < ${#tokens[@]} )) && [[ "${tokens[index]}" != '|' && "${tokens[index]}" != '&' ]]; do
+        token="${tokens[index]}"
+        if [[ "$token" == '=>' ]]; then
+            ((${#children[@]} > 0)) || return 2
+            index=$((index + 1))
+            (( index < ${#tokens[@]} )) || return 2
+            if [[ "${tokens[index]}" == '!' ]]; then
+                index=$((index + 1))
+                (( index < ${#tokens[@]} )) || return 2
+                expression="!${tokens[index]}"
+            elif [[ "${tokens[index]}" == '!'* ]]; then
+                expression="${tokens[index]}"
+            else
+                expression="${tokens[index]}"
+            fi
+            index=$((index + 1))
+            local implication_check=()
+            if [[ "$expression" == '!'* ]]; then
+                _exec_apply_implications "${expression#!}" implication_check || return 2
+            else
+                _exec_apply_implications "$expression" implication_check || return 2
+            fi
+            child="${children[${#children[@]}-1]}"
+            _exec_ast_add effect "$expression" "$child" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" child
+            children[${#children[@]}-1]="$child"
+            continue
+        fi
+        if ! _exec_parse_item "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" child; then
+            if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+                _EXEC_PARSE_DETAIL="cannot parse item: $token"
+            fi
+            return 2
+        fi
+        children+=("$child")
+    done
+    ((${#children[@]} > 0)) || return 2
+    if ((${#children[@]} == 1)); then
+        root="${children[0]}"
+    else
+        _exec_ast_add sequence '' "${children[*]}" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$root_name"
+    fi
+}
+
+_exec_parse_item() {
+    local tokens_name="$1" index_name="$2" types_name="$3" values_name="$4" children_name="$5" minima_name="$6" maxima_name="$7" output_name="$8"
+    local -n tokens_ref="$tokens_name" index_ref="$index_name" output_ref="$output_name"
+    local negations=0 node
+    while (( index_ref < ${#tokens_ref[@]} )) && [[ "${tokens_ref[index_ref]}" == '!' ]]; do
+        negations=$((negations + 1))
+        index_ref=$((index_ref + 1))
+    done
+    if (( index_ref >= ${#tokens_ref[@]} )); then
+        _EXEC_PARSE_DETAIL="negation without an item"
+        return 2
+    fi
+    _exec_parse_item_atom "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" node || return 2
+    while (( negations > 0 )); do
+        _exec_ast_add negate '' "$node" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" output_ref
+        node="$output_ref"
+        negations=$((negations - 1))
+    done
+    output_ref="$node"
+}
+
+_exec_parse_item_atom() {
+    local tokens_name="$1" index_name="$2" types_name="$3" values_name="$4" children_name="$5" minima_name="$6" maxima_name="$7" output_name="$8"
+    local -n tokens="$tokens_name" index="$index_name" output="$output_name"
+    local token value atom minimum maximum open close node_type parsed_before="" progress_index token_dump="" token_index
+    token="${tokens[index]}"
+    index=$((index + 1))
+    if [[ "$token" =~ ^__EXEC_AST_NODE_([0-9]+)__$ ]]; then
+        output="${BASH_REMATCH[1]}"
+        return 0
+    fi
+    if ! _exec_repetition_bounds "$token" atom minimum maximum; then
+        for ((progress_index=0; progress_index<index-1; progress_index++)); do
+            if [[ -n "$parsed_before" ]]; then
+                parsed_before+=" "
+            fi
+            parsed_before+="${tokens[progress_index]}"
+        done
+        for ((progress_index=0; progress_index<${#tokens[@]}; progress_index++)); do
+            printf -v value '%q' "${tokens[progress_index]}"
+            if [[ -n "$token_dump" ]]; then
+                token_dump+=" "
+            fi
+            token_dump+="$value"
+        done
+        token_index=$((index - 1))
+        _EXEC_PARSE_DETAIL="parse error at token $token_index '$token' after '$parsed_before' (lexer tokens: $token_dump): invalid repetition or empty item: $token"
+        return 2
+    fi
+    open="${atom:0:1}"
+    close="${atom: -1}"
+    if [[ ( "$open" == '[' && "$close" == ']' ) || ( "$open" == '{' && "$close" == '}' ) ]]; then
+        _EXEC_PARSE_DETAIL="unexpanded group reached item parser: $token"
+        return 2
+    fi
+    case "$token" in
+        '~e'|'~a')
+            (( index < ${#tokens[@]} )) || return 2
+            value="${tokens[index]}"
+            index=$((index + 1))
+            if [[ "$token" == '~e' ]]; then
+                _exec_literal_token "$value" || return 2
+                _exec_ast_add ensure "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            else
+                # For now ~a applies to one literal token. Parse it as an atom
+                # child so evaluation can inject the virtual token and match it
+                # through the ordinary atom path.
+                _exec_literal_token "$value" || return 2
+                _exec_ast_add atom "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" node
+                _exec_ast_add assume '' "$node" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            fi
+            return 0
+            ;;
+        '!')
+            (( index < ${#tokens[@]} )) || return 2
+            _exec_parse_item "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" nested_atom_node || return 2
+            _exec_ast_add negate '' "$nested_atom_node" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            return 0
+            ;;
+
+        *)
+            if [[ "$atom" == '<'*'>' ]]; then
+                value="${atom:1:${#atom}-2}"
+                case "$value" in
+                    arg|argument|option|short-opt|long-opt|operand|path|path:list|path:read|path:write|path:append) ;;
+                    *)
+                        _EXEC_PARSE_DETAIL="unknown command-spec type: $value"
+                        return 2
+                        ;;
+                esac
+            fi
+            if [[ "$minimum" == 1 && "$maximum" == 1 ]]; then
+                _exec_ast_add atom "$atom" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            else
+                local atom_node
+                _exec_ast_add atom "$atom" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" atom_node
+                _exec_ast_add repeat token "$atom_node" "$minimum" "$maximum" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            fi
+            return 0
+            ;;
+    esac
+}
+
+_exec_parse_and() {
+    local tokens_name="$1" index_name="$2" types_name="$3" values_name="$4" children_name="$5" minima_name="$6" maxima_name="$7" root_name="$8"
+    local -n tokens="$tokens_name" index="$index_name" root="$root_name"
+    local -a operands=()
+    local parsed_sequence
+            if ! _exec_parse_sequence "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" parsed_sequence; then
+                if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+                    _EXEC_PARSE_DETAIL="cannot parse sequence in conjunction"
+                fi
+                return 2
+            fi
+        operands+=("$parsed_sequence")
+    while (( index < ${#tokens[@]} )) && [[ "${tokens[index]}" == '&' ]]; do
+        index=$((index + 1))
+        if ! _exec_parse_sequence "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" parsed_sequence; then
+            if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+                _EXEC_PARSE_DETAIL="cannot parse sequence in conjunction"
+            fi
+            return 2
+        fi
+        operands+=("$parsed_sequence")
+    done
+    if ((${#operands[@]} == 1)); then
+        root="${operands[0]}"
+    else
+        _exec_ast_add conjunction '' "${operands[*]}" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$root_name"
+    fi
+}
+
+_exec_parse_spec() {
+    local tokens_name="$1" index_name="$2" types_name="$3" values_name="$4" children_name="$5" minima_name="$6" maxima_name="$7" root_name="$8"
+    local -n tokens="$tokens_name" index="$index_name" root="$root_name"
+    local -a operands=()
+    local parsed_and
+    if ! _exec_parse_and "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" parsed_and; then
+        if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+            _EXEC_PARSE_DETAIL="cannot parse alternative"
+        fi
+        return 2
+    fi
+    operands+=("$parsed_and")
+    while (( index < ${#tokens[@]} )) && [[ "${tokens[index]}" == '|' ]]; do
+        index=$((index + 1))
+        if ! _exec_parse_and "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" parsed_and; then
+            if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+                _EXEC_PARSE_DETAIL="cannot parse alternative"
+            fi
+            return 2
+        fi
+        operands+=("$parsed_and")
+    done
+    if ((${#operands[@]} == 1)); then
+        root="${operands[0]}"
+    else
+        _exec_ast_add alternative '' "${operands[*]}" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$root_name"
+    fi
+}
+
+# Parse nested groups iteratively. Group contents are lexed into a flat token
+# store and pushed as frames; completed child groups are replaced by AST-node
+# references before their parent fragment is parsed. No parser function calls
+# itself, so nested groups do not depend on Bash dynamic-scope nameref behavior.
+_exec_parse_spec_iterative() {
+    local source_name="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6" root_name="$7"
+    local -n source_tokens="$source_name" root_ref="$root_name"
+    local -a flat_tokens=() frame_starts=() frame_ends=() frame_positions=() frame_parents=() frame_parent_tokens=() frame_minima=() frame_maxima=()
+    local -a child_tokens=() parse_tokens=()
+    local depth=0 position end token atom minimum maximum open close body child_name child_end parent_token node frame_root parse_index
+    flat_tokens=("${source_tokens[@]}")
+    frame_starts=(0)
+    frame_ends=("${#flat_tokens[@]}")
+    frame_positions=(0)
+    frame_parents=(-1)
+    frame_parent_tokens=(-1)
+    frame_minima=(0)
+    frame_maxima=(1)
+    while (( depth >= 0 )); do
+        position="${frame_positions[depth]}"
+        end="${frame_ends[depth]}"
+        if (( position < end )); then
+            token="${flat_tokens[position]}"
+            frame_positions[depth]=$((position + 1))
+            if ! _exec_repetition_bounds "$token" atom minimum maximum; then
+                _EXEC_PARSE_DETAIL="invalid item or repetition: $token"
+                return 2
+            fi
+            open="${atom:0:1}"
+            close="${atom: -1}"
+            if [[ ( "$open" == '[' && "$close" == ']' ) || ( "$open" == '{' && "$close" == '}' ) ]]; then
+                body="${atom:1:${#atom}-2}"
+                if [[ "$atom" == "$token" ]]; then
+                    if [[ "$open" == '[' ]]; then minimum=0; maximum=1; else minimum=1; maximum=1; fi
+                elif [[ "$maximum" == -1 && "$open" == '[' && "$token" == *'...' ]]; then
+                    minimum=0
+                fi
+                child_tokens=()
+                if ! _exec_lex "$body" child_tokens; then
+                    _EXEC_PARSE_DETAIL="invalid group contents: $body"
+                    return 2
+                fi
+                child_name="_EXEC_PARSE_FRAME_${depth}_${position}"
+                child_end=${#flat_tokens[@]}
+                flat_tokens+=("${child_tokens[@]}")
+                depth=$((depth + 1))
+                frame_starts[depth]="$child_end"
+                frame_ends[depth]="${#flat_tokens[@]}"
+                frame_positions[depth]="$child_end"
+                frame_parents[depth]=$((depth - 1))
+                frame_parent_tokens[depth]="$position"
+                frame_minima[depth]="$minimum"
+                frame_maxima[depth]="$maximum"
+            fi
+            continue
+        fi
+
+        parse_tokens=()
+        local frame_index
+        for ((frame_index=frame_starts[depth]; frame_index<frame_ends[depth]; frame_index++)); do
+            parse_tokens+=("${flat_tokens[frame_index]}")
+        done
+        parse_index=0
+        frame_root=""
+        if ((${#parse_tokens[@]} == 0)); then
+            _EXEC_PARSE_DETAIL="empty specification fragment"
+            return 2
+        fi
+        if ! _exec_parse_spec parse_tokens parse_index "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" frame_root; then
+            if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+                _EXEC_PARSE_DETAIL="could not parse specification fragment"
+            fi
+            return 2
+        fi
+        if (( parse_index != ${#parse_tokens[@]} )); then
+            local parsed_before="" token_dump="" progress_index unexpected_token
+            for ((progress_index=0; progress_index<parse_index; progress_index++)); do
+                if [[ -n "$parsed_before" ]]; then
+                    parsed_before+=" "
+                fi
+                parsed_before+="${parse_tokens[progress_index]}"
+            done
+            for ((progress_index=0; progress_index<${#parse_tokens[@]}; progress_index++)); do
+                printf -v token '%q' "${parse_tokens[progress_index]}"
+                if [[ -n "$token_dump" ]]; then
+                    token_dump+=" "
+                fi
+                token_dump+="$token"
+            done
+            unexpected_token="${parse_tokens[parse_index]}"
+            _EXEC_PARSE_DETAIL="parse error at token $parse_index '$unexpected_token' after '$parsed_before' (lexer tokens: $token_dump): unconsumed token: $unexpected_token"
+            return 2
+        fi
+        if (( depth == 0 )); then
+            root_ref="$frame_root"
+            return 0
+        fi
+        local group_node parent_depth
+        _exec_ast_add repeat group "$frame_root" "${frame_minima[depth]}" "${frame_maxima[depth]}" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" group_node
+        parent_depth="${frame_parents[depth]}"
+        parent_token="${frame_parent_tokens[depth]}"
+        flat_tokens[parent_token]="__EXEC_AST_NODE_${group_node}__"
+        depth=$((depth - 1))
+    done
+    return 2
+}
+
+_exec_eval_conjunction_order() {
+    local children_text="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6"
+    local args_name="$7" index_name="$8" implications_name="$9" ensures_name="${10}" denied_name="${11}" filter_count_name="${12}" filter_accepted_name="${13}"
+    local child status
+    local -a children=()
+    read -r -a children <<< "$children_text"
+    for child in "${children[@]}"; do
+        _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+        status=$?
+        if (( status != 0 )); then
+            return "$status"
+        fi
+    done
+    return 0
+}
+
+_exec_eval_node() {
+    local node="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6"
+    local args_name="$7" index_name="$8" implications_name="$9" ensures_name="${10}" denied_name="${11}" filter_count_name="${12}" filter_accepted_name="${13}"
+    local -n types="$types_name" values="$values_name" child_lists="$children_name" minima="$minima_name" maxima="$maxima_name"
+    local -n args="$args_name" index="$index_name" implications="$implications_name" ensures="$ensures_name" denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
+    local child value type_name status item base_index best_index matched branch_denied best_denied repetitions maximum minimum start_index expression
+    local -a base_implications=() base_ensures=() best_implications=() best_ensures=() merged_implications=() merged_ensures=() saved_output=() best_output=() saved_args=() saved_virtual=() selected_args=() selected_virtual=()
+    case "${types[node]}" in
+        atom)
+            if (( index >= ${#args[@]} )); then
+                return 1
+            fi
+            value="${args[index]}"
+            local emit_output=true
+            if [[ "${_EXEC_MATCH_VIRTUAL[index]:-false}" == true ]]; then
+                emit_output=false
+            fi
+            item="${values[node]}"
+            if [[ "$item" == '<'*'>' ]]; then
+                type_name="${item:1:${#item}-2}"
+                local -a type_implications=("${implications[@]}")
+                case "$type_name" in
+                    path:list) _exec_add_implication Pl type_implications ;;
+                    path:read) _exec_add_implication Pr type_implications ;;
+                    path:write) _exec_add_implication Pw type_implications ;;
+                    path:append) _exec_add_implication Pa type_implications ;;
+                esac
+                _exec_type_matches "$type_name" "$value" "${type_implications[@]}"
+                status=$?
+                if (( status == 1 )); then
+                    return 1
+                elif (( status != 0 && status != 2 )); then
+                    return 2
+                fi
+                index=$((index + 1))
+                if (( status == 2 )); then
+                    denied=true
+                    return 0
+                fi
+                _exec_emit_atom "$value" "$type_name" _EXEC_MATCHED_OUTPUT type_implications "$denied_name" "$filter_count_name" "$filter_accepted_name" "$emit_output"
+                return $?
+            fi
+            _exec_match_pattern "$item" "$value"
+            status=$?
+            if (( status == 2 )); then
+                return 2
+            fi
+            if (( status != 0 )); then
+                return 1
+            fi
+            index=$((index + 1))
+            if [[ "$value" == '--' ]]; then
+                _exec_add_implication O "$implications_name"
+            fi
+            if [[ "$emit_output" == true ]]; then
+                _EXEC_MATCHED_OUTPUT+=("$value")
+            fi
+            return 0
+            ;;
+        ensure)
+            value="${values[node]}"
+            if (( index < ${#args[@]} )) && [[ "${args[index]}" == "$value" ]]; then
+                # The expected token is already at this position: accept it and
+                # consume it so it is not matched or emitted a second time.
+                index=$((index + 1))
+            fi
+            # Record the insertion point as well as the output token. If this
+            # ensure is in an alternative, another matching branch may consume
+            # more argv; the ensured token must still be merged into the
+            # selected branch's output at this position.
+            ensures+=("${#_EXEC_MATCHED_OUTPUT[@]}"$'\t'"$value")
+            _EXEC_MATCHED_OUTPUT+=("$value")
+            return 0
+            ;;
+        assume)
+            child="${child_lists[node]}"
+            value="${values[child]}"
+            # Insert a virtual argument into the stream being matched, but do
+            # not consume it here. The next spec item matches it normally,
+            # including any type and permission checks; after that, matching
+            # continues with the original argv at the same position. Virtual
+            # arguments are omitted from the command returned for execution.
+            _exec_insert_virtual_argument "$args_name" "$index" "$value" || return 2
+            return 0
+            ;;
+        effect)
+            child="${child_lists[node]}"
+            _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+            status=$?
+            if (( status != 0 )); then
+                return "$status"
+            fi
+            expression="${values[node]}"
+            if [[ "$expression" == '!'* ]]; then
+                _exec_withdraw_implications "${expression#!}" "$implications_name" || return 2
+            else
+                _exec_apply_implications "$expression" "$implications_name" || return 2
+            fi
+            return 0
+            ;;
+        negate)
+            child="${child_lists[node]}"
+            base_index="$index"
+            saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+            saved_args=("${args[@]}")
+            saved_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+            base_implications=("${implications[@]}")
+            base_ensures=("${ensures[@]}")
+            _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+            status=$?
+            index="$base_index"
+            args=("${saved_args[@]}")
+            _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
+            _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
+            implications=("${base_implications[@]}")
+            ensures=("${base_ensures[@]}")
+            if (( status == 1 )); then
+                return 0
+            fi
+            if (( status == 2 )); then
+                return 2
+            fi
+            return 1
+            ;;
+        sequence)
+            for child in ${child_lists[node]}; do
+                _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name" || return $?
+            done
+            return 0
+            ;;
+        conjunction)
+            _exec_eval_conjunction_order "${child_lists[node]}" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+            return $?
+            ;;
+        alternative)
+            base_index="$index"
+            base_implications=("${implications[@]}")
+            base_ensures=("${ensures[@]}")
+            saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+            saved_args=("${args[@]}")
+            saved_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+            selected_args=()
+            selected_virtual=()
+            local base_denied="$denied" base_filter_count="$filter_count" base_filter_accepted="$filter_accepted"
+            local base_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
+            local any_match=false any_permitted=false selected_index="$base_index" selected_denied=false selected_branch=false
+            local selected_filter_count="$base_filter_count" selected_filter_accepted="$base_filter_accepted"
+            local ensure_record ensure_position ensure_value insert_position inserted_count=0 already_present
+            local branch_index_var="_EXEC_ALT_${node}_index" branch_implications_var="_EXEC_ALT_${node}_implications" branch_ensures_var="_EXEC_ALT_${node}_ensures"
+            local branch_denied_var="_EXEC_ALT_${node}_denied" branch_filter_count_var="_EXEC_ALT_${node}_filter_count" branch_filter_accepted_var="_EXEC_ALT_${node}_filter_accepted"
+            local "$branch_index_var" "$branch_denied_var" "$branch_filter_count_var" "$branch_filter_accepted_var"
+            local -a "$branch_implications_var" "$branch_ensures_var"
+            local -n branch_index_ref="$branch_index_var" branch_denied_ref="$branch_denied_var" branch_filter_count_ref="$branch_filter_count_var" branch_filter_accepted_ref="$branch_filter_accepted_var"
+            local -n branch_implications_ref="$branch_implications_var" branch_ensures_ref="$branch_ensures_var"
+            local -a merged_denial_messages=() selected_output=("${saved_output[@]}") selected_ensures=("${base_ensures[@]}")
+            merged_implications=("${base_implications[@]}")
+            merged_ensures=("${base_ensures[@]}")
+            for child in ${child_lists[node]}; do
+                branch_index_ref="$base_index"
+                branch_denied_ref="$base_denied"
+                branch_filter_count_ref="$base_filter_count"
+                branch_filter_accepted_ref="$base_filter_accepted"
+                branch_implications_ref=("${base_implications[@]}")
+                branch_ensures_ref=("${base_ensures[@]}")
+                local -a branch_output=("${saved_output[@]}") branch_denial_messages=()
+                args=("${saved_args[@]}")
+                _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
+                _EXEC_MATCHED_OUTPUT=("${branch_output[@]}")
+                _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
+                _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$branch_index_var" "$branch_implications_var" "$branch_ensures_var" "$branch_denied_var" "$branch_filter_count_var" "$branch_filter_accepted_var"
+                status=$?
+                if (( status == 2 )); then
+                    _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
+                    args=("${saved_args[@]}")
+                    _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
+                    _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
+                    index="$base_index"
+                    denied="$base_denied"
+                    filter_count="$base_filter_count"
+                    filter_accepted="$base_filter_accepted"
+                    implications=("${base_implications[@]}")
+                    ensures=("${base_ensures[@]}")
+                    return 2
+                fi
+                if (( status == 0 )); then
+                    any_match=true
+                    for item in "${branch_implications_ref[@]}"; do
+                        _exec_add_implication "$item" merged_implications
+                    done
+                    for item in "${branch_ensures_ref[@]}"; do
+                        already_present=false
+                        for value in "${merged_ensures[@]}"; do
+                            if [[ "$value" == "$item" ]]; then already_present=true; break; fi
+                        done
+                        [[ "$already_present" == true ]] || merged_ensures+=("$item")
+                    done
+                    if (( ${#_EXEC_TYPE_DENIAL_MESSAGES[@]} > base_denial_count )); then
+                        branch_denial_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:base_denial_count}")
+                        merged_denial_messages+=("${branch_denial_messages[@]}")
+                    fi
+                    if [[ "$base_denied" != true && "$branch_denied_ref" != true ]]; then
+                        if [[ "$any_permitted" != true || "$branch_index_ref" -gt "$selected_index" ]]; then
+                            selected_index="$branch_index_ref"
+                            selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+                            selected_ensures=("${branch_ensures_ref[@]}")
+                            selected_args=("${args[@]}")
+                            selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+                            selected_filter_count="$branch_filter_count_ref"
+                            selected_filter_accepted="$branch_filter_accepted_ref"
+                            selected_denied=false
+                            selected_branch=true
+                        fi
+                        any_permitted=true
+                    elif [[ "$any_permitted" != true && ( "$selected_branch" != true || "$branch_index_ref" -gt "$selected_index" ) ]]; then
+                        selected_index="$branch_index_ref"
+                        selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+                        selected_ensures=("${branch_ensures_ref[@]}")
+                        selected_args=("${args[@]}")
+                        selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+                        selected_filter_count="$branch_filter_count_ref"
+                        selected_filter_accepted="$branch_filter_accepted_ref"
+                        selected_denied=true
+                        selected_branch=true
+                    fi
+                fi
+            done
+            if [[ "$any_match" != true ]]; then
+                _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
+                args=("${saved_args[@]}")
+                _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
+                _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
+                index="$base_index"
+                denied="$base_denied"
+                filter_count="$base_filter_count"
+                filter_accepted="$base_filter_accepted"
+                implications=("${base_implications[@]}")
+                ensures=("${base_ensures[@]}")
+                return 1
+            fi
+            # Alternatives are independent: retain implications and ensures
+            # from every matching branch, while argv consumption/output follows
+            # the successful branch that matched furthest.
+            inserted_count=0
+            for ensure_record in "${merged_ensures[@]}"; do
+                already_present=false
+                for item in "${selected_ensures[@]}"; do
+                    if [[ "$item" == "$ensure_record" ]]; then already_present=true; break; fi
+                done
+                [[ "$already_present" == true ]] && continue
+                ensure_position="${ensure_record%%$'\t'*}"
+                ensure_value="${ensure_record#*$'\t'}"
+                insert_position=$((ensure_position + inserted_count))
+                if (( insert_position < ${#selected_output[@]} )) && [[ "${selected_output[insert_position]}" == "$ensure_value" ]]; then
+                    continue
+                fi
+                if (( insert_position > ${#selected_output[@]} )); then insert_position=${#selected_output[@]}; fi
+                selected_output=("${selected_output[@]:0:insert_position}" "$ensure_value" "${selected_output[@]:insert_position}")
+                inserted_count=$((inserted_count + 1))
+            done
+            index="$selected_index"
+            args=("${selected_args[@]}")
+            _EXEC_MATCH_VIRTUAL=("${selected_virtual[@]}")
+            _EXEC_MATCHED_OUTPUT=("${selected_output[@]}")
+            implications=("${merged_implications[@]}")
+            ensures=("${merged_ensures[@]}")
+            filter_count="$selected_filter_count"
+            filter_accepted="$selected_filter_accepted"
+            if [[ "$base_denied" == true || "$any_permitted" != true ]]; then
+                denied=true
+                _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}" "${merged_denial_messages[@]}")
+            else
+                denied="$base_denied"
+                _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
+            fi
+            return 0
+            ;;
+        repeat)
+            child="${child_lists[node]}"
+            minimum="${minima[node]}"
+            maximum="${maxima[node]}"
+            repetitions=0
+            start_index="$index"
+            local repeat_denied="$denied" repeat_filter_count="$filter_count" repeat_filter_accepted="$filter_accepted"
+            local repeat_output_count=${#_EXEC_MATCHED_OUTPUT[@]} repeat_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
+            local -a repeat_implications=("${implications[@]}") repeat_ensures=("${ensures[@]}")
+            local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+            while (( maximum < 0 || repetitions < maximum )); do
+                local before_index="$index" before_denied="$denied" before_filter_count="$filter_count" before_filter_accepted="$filter_accepted"
+                local before_output_count=${#_EXEC_MATCHED_OUTPUT[@]} before_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
+                local -a before_implications=("${implications[@]}") before_ensures=("${ensures[@]}")
+                local -a before_args=("${args[@]}") before_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+                _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+                status=$?
+                if (( status != 0 )); then
+                    index="$before_index"
+                    args=("${before_args[@]}")
+                    _EXEC_MATCH_VIRTUAL=("${before_virtual[@]}")
+                    denied="$before_denied"
+                    filter_count="$before_filter_count"
+                    filter_accepted="$before_filter_accepted"
+                    implications=("${before_implications[@]}")
+                    ensures=("${before_ensures[@]}")
+                    _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:before_output_count}")
+                    _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:before_denial_count}")
+                    if (( status == 2 )); then
+                        index="$start_index"
+                        args=("${repeat_args[@]}")
+                        _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
+                        return 2
+                    fi
+                    break
+                fi
+                repetitions=$((repetitions + 1))
+                if (( index == before_index || maximum == 1 )); then
+                    break
+                fi
+            done
+            if (( repetitions < minimum )); then
+                index="$start_index"
+                denied="$repeat_denied"
+                filter_count="$repeat_filter_count"
+                filter_accepted="$repeat_filter_accepted"
+                implications=("${repeat_implications[@]}")
+                ensures=("${repeat_ensures[@]}")
+                args=("${repeat_args[@]}")
+                _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
+                _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:repeat_output_count}")
+                _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:repeat_denial_count}")
+                return 1
+            fi
+            return 0
+            ;;
+        *)
+            return 2
+            ;;
+    esac
+}
+
+_exec_compile_rule() {
+    local rule="$1" reason_name="$2" body suffix ast_root
+    local -n reason_ref="$reason_name"
+    local -a spec_tokens=() node_types=() node_values=() node_children=() node_minima=() node_maxima=()
+    reason_ref="suffix"
+    if ! approval_rule_split_suffix "$rule" body suffix; then
+        return 1
+    fi
+    case "$suffix" in
+        exec|deny|propose) ;;
+        *) return 1 ;;
+    esac
+    reason_ref="lex"
+    if ! _exec_lex "$body" spec_tokens; then
+        return 1
+    fi
+    if ((${#spec_tokens[@]} == 0)); then
+        reason_ref="empty specification"
+        return 1
+    fi
+    reason_ref="parse"
+    _EXEC_PARSE_DETAIL=""
+    if ! _exec_parse_spec_iterative spec_tokens node_types node_values node_children node_minima node_maxima ast_root; then
+        if [[ -n "$_EXEC_PARSE_DETAIL" ]]; then
+            reason_ref="parse: $_EXEC_PARSE_DETAIL"
+        fi
+        return 1
+    fi
+    case "$suffix" in
+        exec) _EXEC_RULE_POLICIES+=(allow) ;;
+        deny) _EXEC_RULE_POLICIES+=(deny) ;;
+        propose) _EXEC_RULE_POLICIES+=(propose) ;;
+    esac
+    _EXEC_RULE_BODIES+=("$body")
+}
+
+_exec_load_approval_rules() {
+    if [[ "$_EXEC_APPROVAL_RULES_LOADED" == true ]]; then
+        return 0
+    fi
+    local session_path cache_file rule compile_error
+    _EXEC_RULE_BODIES=()
+    _EXEC_RULE_POLICIES=()
+    session_path="$(resolve_session_path)"
+    if [[ -z "$session_path" ]]; then
+        return 1
+    fi
+    cache_file="$session_path/exec-approval.rules"
+    if [[ -f "$cache_file" ]]; then
+        while IFS= read -r rule || [[ -n "$rule" ]]; do
+            if approval_rule_parse_line "$rule" rule; then
+                if ! _exec_compile_rule "$rule" compile_error; then
+                    printf '[WARNING] Skipping invalid execution approval rule (%s) in %s: %s\n' "$compile_error" "$cache_file" "$rule" >&2
+                    continue
+                fi
+            fi
+        done < "$cache_file" || return 1
+    fi
+    _EXEC_APPROVAL_RULES_LOADED=true
+}
+
+_exec_rule_matches() {
+    local rule_index="$1" command="$2" path_denied_name="$3" filter_count_name="$4" filter_accepted_name="$5"
+    shift 5
+    local -n path_denied="$path_denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
+    local -a argv=("$command" "$@") spec_tokens=() node_types=() node_values=() node_children=() node_minima=() node_maxima=()
+    local parse_index=0 argument_index=0 ast_root status item minimum=1 arg_slot
+    local -a prior_denials=() active_implications=(F1 Pl Pr H) active_ensures=()
+    local denied_by_type=false path_filter_count=0 path_filter_accepted=0
+    prior_denials=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
+    _EXEC_TYPE_DENIAL_MESSAGES=()
+    _EXEC_MATCHED_OUTPUT=()
+    _EXEC_MATCH_VIRTUAL=()
+    for ((arg_slot=0; arg_slot<${#argv[@]}; arg_slot++)); do
+        _EXEC_MATCH_VIRTUAL+=(false)
+    done
+    path_denied=false
+    filter_count=0
+    filter_accepted=0
+    _EXEC_PARSE_DETAIL=""
+    if ! _exec_lex "${_EXEC_RULE_BODIES[rule_index]}" spec_tokens; then
+        _EXEC_PARSE_DETAIL="lex error in specification: ${_EXEC_RULE_BODIES[rule_index]}"
+        return 4
+    fi
+    if ! _exec_parse_spec_iterative spec_tokens node_types node_values node_children node_minima node_maxima ast_root; then
+        if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
+            _EXEC_PARSE_DETAIL="could not parse specification: ${_EXEC_RULE_BODIES[rule_index]}"
+        fi
+        return 4
+    fi
+    _exec_eval_node "$ast_root" node_types node_values node_children node_minima node_maxima argv argument_index active_implications active_ensures denied_by_type path_filter_count path_filter_accepted
+    status=$?
+    if (( status != 0 )); then
+        _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
+        return "$status"
+    fi
+    if (( argument_index != ${#argv[@]} )); then
+        _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
+        return 1
+    fi
+    if item="$(_exec_implication_value F active_implications)"; then
+        minimum="${item#F}"
+        if [[ -z "$minimum" ]]; then
+            minimum=1
+        fi
+    fi
+    if (( path_filter_count > 0 && path_filter_accepted < minimum )); then
+        denied=true
+    fi
+    path_denied="$denied"
+    if [[ "$denied" == true ]]; then
+        _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}" "${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
+        return 3
+    fi
+    _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
+    # The executable name is matched but is not returned as an argument.
+    if ((${#_EXEC_MATCHED_OUTPUT[@]} > 0)); then
+        _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:1}")
+    fi
+    return 0
+}
+
+# Resolve allow/propose/deny. Matching denial rules take precedence, then
+# proposals, executable grants, and finally the configured default.
 exec_approval_decision() {
     local decision_name="$1" args_name="$2"
     local -n decision_ref="$decision_name" args_ref="$args_name"
     decision_ref=propose
     args_ref=()
+    _EXEC_TYPE_DENIAL_MESSAGES=()
     shift 2
     (($# > 0)) || return 0
-
-    local command="$1" rule_index arg_index status policy candidate_unsafe candidate_recursive candidate_path_denied
-    local token_index key type value mode minimum group expand recursive_mode workspace_root option_id checked_path path_accepted_count path_input_count filter_accepted_count filter_filtered_count assume_depth check_mode assumed_filtered assumed_accepted
-    local candidate_default_root=false candidate_default_root_mode=strict candidate_default_root_minimum=1
-    local assumption_active=false allowed_recursive=false allowed_recursive_depth=0
+    local command="$1" rule_index status policy rule_suffix rule_text path_denied=false candidate_path_denied=false
+    local denied=false proposed=false matched_allow=false check_error=false
+    local -a call_args=() allowed_args=()
     shift
-    local -a call_args=("$@") prepared=() prepared_option_ids=() filtered_prepared=() allowed_args=() checked_paths=() assumed_operands=()
-    local -A group_minimums=() group_accepted=() group_filtered=() removed_option_ids=()
-    local denied=false proposed=false matched_allow=false path_denied=false check_error=false allowed_default_root=false
+    call_args=("$@")
     _exec_load_approval_rules || return 2
-
-    for ((rule_index=0; rule_index<${#_EXEC_RULE_COMMANDS[@]}; rule_index++)); do
-        if _exec_rule_matches "$rule_index" "$command" "${call_args[@]}"; then
-            policy="${_EXEC_RULE_POLICIES[rule_index]:-allow}"
-            prepared=()
-            prepared_option_ids=()
-            filtered_prepared=()
-            group_minimums=() group_accepted=() group_filtered=() removed_option_ids=()
-            candidate_unsafe=false
-            candidate_path_denied=false
-            candidate_default_root=false
-            candidate_default_root_mode=strict
-            candidate_default_root_minimum=1
-            assumption_active=false
-            candidate_recursive="$_EXEC_MATCHED_RECURSIVE"
-            path_accepted_count=0
-            path_input_count=0
-            filter_accepted_count=0
-            filter_filtered_count=0
-            recursive_mode=nonrecursive
-            [[ "$candidate_recursive" == true ]] && recursive_mode="$_EXEC_MATCHED_RECURSIVE_DEPTH"
-            for ((arg_index=0; arg_index<${#_EXEC_MATCHED_ARGS[@]}; arg_index++)); do
-                if [[ "${_EXEC_MATCHED_PATH_FLAGS[arg_index]:-false}" == true || "${_EXEC_MATCHED_FILE_MODES[arg_index]:-none}" != none ]]; then
-                    path_input_count=$((path_input_count + 1))
-                fi
-            done
-
-            for ((token_index=0; token_index<${_EXEC_RULE_COUNTS[rule_index]}; token_index++)); do
-                key="$rule_index,$token_index"
-                type="${_EXEC_RULE_TYPES[$key]}"
-                value="${_EXEC_RULE_VALUES[$key]}"
-                mode="${_EXEC_RULE_FILE_MODES[$key]:-none}"
-                minimum="${_EXEC_RULE_FILE_MINIMUMS[$key]:-0}"
-                if [[ "$mode" != none && "$type" != assume ]]; then
-                    group_minimums["$token_index"]="$minimum"
-                    group_accepted["$token_index"]=0
-                    group_filtered["$token_index"]=0
-                fi
-                if [[ "$type" == pathcount && "$value" == 0 && "$mode" != none ]]; then
-                    candidate_default_root=true
-                    candidate_default_root_mode="$mode"
-                    candidate_default_root_minimum="$minimum"
-                    if [[ "$mode" == strict ]]; then
-                        candidate_default_root_minimum=1
-                    fi
-                fi
-            done
-
-            for ((arg_index=0; arg_index<${#_EXEC_MATCHED_ARGS[@]}; arg_index++)); do
-                mode="${_EXEC_MATCHED_FILE_MODES[arg_index]:-none}"
-                minimum="${_EXEC_MATCHED_FILE_MINIMUMS[arg_index]:-0}"
-                expand="${_EXEC_MATCHED_PATH_FLAGS[arg_index]:-false}"
-                group="${_EXEC_MATCHED_FILE_GROUPS[arg_index]:-}"
-                if [[ "$mode" != none ]]; then
-                    group_minimums["$group"]="$minimum"
-                    group_accepted["$group"]="${group_accepted[$group]:-0}"
-                    group_filtered["$group"]="${group_filtered[$group]:-0}"
-                fi
-
-                if [[ "$expand" == true || "$mode" != none ]]; then
-                    check_mode="$mode"
-                    if [[ "$candidate_recursive" == true && "$expand" == true && "$check_mode" == none ]]; then
-                        check_mode=strict
-                    fi
-                    if [[ "$expand" == false && "$candidate_recursive" == true && "$check_mode" == none && "${_EXEC_MATCHED_FILE_MODES[arg_index]:-none}" == strict ]]; then
-                        check_mode=strict
-                    fi
-                    if _exec_expand_path_operand "${_EXEC_MATCHED_ARGS[arg_index]}" "$recursive_mode" "$check_mode" "$expand"; then
-                        checked_paths=("${_EXEC_EXPANDED_PATHS[@]}")
-                        if [[ "$mode" != none ]]; then
-                            group_filtered["$group"]=$((${group_filtered[$group]:-0} + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
-                        fi
-                        if [[ "$mode" == filter ]]; then
-                            filter_filtered_count=$((filter_filtered_count + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
-                            filter_accepted_count=$((filter_accepted_count + ${#checked_paths[@]}))
-                        fi
-                        for checked_path in "${checked_paths[@]}"; do
-                            prepared+=("$checked_path")
-                            prepared_option_ids+=("${_EXEC_MATCHED_OPTION_IDS[arg_index]:-}")
-                        done
-                        if [[ "${_EXEC_MATCHED_PATH_FLAGS[arg_index]:-false}" == true || "$mode" != none ]]; then
-                            path_accepted_count=$((path_accepted_count + ${#checked_paths[@]}))
-                        fi
-                        if ((${#checked_paths[@]} == 0)) && [[ "${_EXEC_MATCHED_OPTION_VALUES[arg_index]:-false}" == true ]]; then
-                            option_id="${_EXEC_MATCHED_OPTION_IDS[arg_index]:-}"
-                            removed_option_ids["$option_id"]=1
-                        fi
-                        if [[ "$mode" != none ]]; then
-                            group_accepted["$group"]=$((${group_accepted["$group"]:-0} + ${#checked_paths[@]}))
-                        fi
-                    else
-                        status=$?
-                        candidate_unsafe=true
-                        if (( status == 3 )); then
-                            candidate_path_denied=true
-                        elif (( status == 2 )); then
-                            check_error=true
-                        fi
-                        break
-                    fi
-                else
-                    prepared+=("${_EXEC_MATCHED_ARGS[arg_index]}")
-                    prepared_option_ids+=("${_EXEC_MATCHED_OPTION_IDS[arg_index]:-}")
-                    if [[ "${_EXEC_MATCHED_PATH_FLAGS[arg_index]:-false}" == true || "$mode" != none ]]; then
-                        path_accepted_count=$((path_accepted_count + 1))
-                    fi
-                    if [[ "$mode" != none ]]; then
-                        group_accepted["$group"]=$((${group_accepted["$group"]:-0} + 1))
-                    fi
-                fi
-            done
-
-            if (( filter_filtered_count > 0 && filter_accepted_count == 0 )); then
-                candidate_unsafe=true
-                candidate_path_denied=true
-            fi
-
-            if [[ "$candidate_unsafe" != true ]]; then
-                for group in "${!group_minimums[@]}"; do
-                    minimum="${group_minimums[$group]}"
-                    if ((${group_accepted[$group]:-0} < minimum)); then
-                        candidate_unsafe=true
-                        break
-                    fi
-                done
-            fi
-
-            if [[ "$candidate_unsafe" != true ]]; then
-                for ((token_index=0; token_index<${_EXEC_RULE_COUNTS[rule_index]}; token_index++)); do
-                    key="$rule_index,$token_index"
-                    if [[ "${_EXEC_RULE_TYPES[$key]}" != directive || "${_EXEC_RULE_DIRECTIVE_A[$key]:-false}" != true ]]; then
-                        continue
-                    fi
-                    if (( path_input_count > 0 )) && [[ "${_EXEC_RULE_DIRECTIVE_E[$key]:-false}" != true ]]; then
-                        continue
-                    fi
-                    assume_depth=false
-                    if [[ "${_EXEC_RULE_DIRECTIVE_R[$key]:-false}" == true ]]; then
-                        assume_depth="${_EXEC_RULE_DIRECTIVE_DEPTH[$key]:-unlimited}"
-                        _exec_note_recursive "$assume_depth"
-                        candidate_recursive=true
-                        recursive_mode="$assume_depth"
-                    fi
-                    mode="${_EXEC_RULE_FILE_MODES[$key]:-none}"
-                    if [[ "$mode" == none && ( "$assume_depth" != false || "$candidate_recursive" == true ) ]]; then
-                        mode=strict
-                    fi
-                    [[ "$mode" != none ]] || continue
-                    assumption_active=true
-                    assumed_filtered=0
-                    assumed_accepted=0
-                    read -r -a assumed_operands <<< "${_EXEC_RULE_VALUES[$key]}"
-                    for checked_path in "${assumed_operands[@]}"; do
-                        if _exec_expand_path_operand "$checked_path" "$recursive_mode" "$mode" true; then
-                            assumed_filtered=$((assumed_filtered + ${_EXEC_EXPANDED_FILTERED_COUNT:-0}))
-                            assumed_accepted=$((assumed_accepted + ${#_EXEC_EXPANDED_PATHS[@]}))
-                        else
-                            status=$?
-                            candidate_unsafe=true
-                            if (( status == 3 )); then
-                                candidate_path_denied=true
-                            elif (( status == 2 )); then
-                                check_error=true
-                            fi
-                            break 2
-                        fi
-                    done
-                    if (( assumed_filtered > 0 && assumed_accepted == 0 )) && [[ "$mode" == filter ]]; then
-                        candidate_unsafe=true
-                        candidate_path_denied=true
-                        break
-                    fi
-                    if (( assumed_accepted < ${_EXEC_RULE_FILE_MINIMUMS[$key]:-0} )); then
-                        candidate_unsafe=true
-                        break
-                    fi
-                done
-            fi
-
-            if [[ "$candidate_unsafe" != true && "$candidate_recursive" == true && "$path_accepted_count" -eq 0 && "$assumption_active" != true ]]; then
-                candidate_default_root=true
-                candidate_default_root_mode=strict
-                candidate_default_root_minimum=1
-            fi
-
-            if [[ "$candidate_unsafe" != true && "$candidate_default_root" == true ]]; then
-                local -a checked_roots=()
-                local -a default_root_options=(--minimum 0 --filtered-count default_root_filtered_count --default-root .)
-                local root_check_status default_root_filtered_count=0
-                workspace_root="$(resolve_workspace_root)"
-                if [[ -z "$workspace_root" ]]; then
-                    check_error=true
-                    candidate_unsafe=true
-                else
-                    if [[ "$candidate_recursive" == true ]]; then
-                        default_root_options+=(--depth "$recursive_mode")
-                    fi
-                    if approval_file_expand_and_check_paths checked_roots "$workspace_root" "$candidate_default_root_mode" "${default_root_options[@]}"; then
-                        if [[ "$candidate_default_root_mode" == filter ]] && (( default_root_filtered_count > 0 && ${#checked_roots[@]} == 0 )); then
-                            candidate_unsafe=true
-                            candidate_path_denied=true
-                        elif ((${#checked_roots[@]} < candidate_default_root_minimum)); then
-                            candidate_unsafe=true
-                        fi
-                    else
-                        root_check_status=$?
-                        case "$root_check_status" in
-                            4)
-                                candidate_unsafe=true
-                                candidate_path_denied=true
-                                ;;
-                            1|2|5)
-                                candidate_unsafe=true
-                                ;;
-                            *)
-                                check_error=true
-                                candidate_unsafe=true
-                                ;;
-                        esac
-                    fi
-                fi
-            fi
-
-            if [[ "$candidate_path_denied" == true ]]; then
-                path_denied=true
-            fi
-
-            if [[ "$candidate_unsafe" != true ]]; then
-                for ((arg_index=0; arg_index<${#prepared[@]}; arg_index++)); do
-                    option_id="${prepared_option_ids[arg_index]:-}"
-                    if [[ -n "$option_id" && -v removed_option_ids["$option_id"] ]]; then
-                        continue
-                    fi
-                    filtered_prepared+=("${prepared[arg_index]}")
-                done
-                prepared=("${filtered_prepared[@]}")
-            fi
-
-            if [[ "$candidate_unsafe" != true ]]; then
-                case "$policy" in
-                    deny) denied=true ;;
-                    propose) proposed=true ;;
-                    allow)
-                        if [[ "$matched_allow" == false ]]; then
-                            allowed_args=("${prepared[@]}")
-                            # A default recursive root was checked before this
-                            # candidate was recorded as an allow match.
-                            allowed_default_root=false
-                            allowed_recursive="$candidate_recursive"
-                            allowed_recursive_depth="$_EXEC_MATCHED_RECURSIVE_DEPTH"
-                            matched_allow=true
-                        fi
-                        ;;
-                esac
-            fi
-        else
-            status=$?
-            if (( status == 2 )); then
-                check_error=true
-            fi
+    for ((rule_index=0; rule_index<${#_EXEC_RULE_BODIES[@]}; rule_index++)); do
+        candidate_path_denied=false
+        local candidate_filter_count=0 candidate_filter_accepted=0
+        policy="${_EXEC_RULE_POLICIES[rule_index]}"
+        _exec_rule_matches "$rule_index" "$command" candidate_path_denied candidate_filter_count candidate_filter_accepted "${call_args[@]}"
+        status=$?
+        if (( status == 4 )); then
+            case "$policy" in
+                allow) rule_suffix=exec ;;
+                deny) rule_suffix=deny ;;
+                propose) rule_suffix=propose ;;
+            esac
+            rule_text="${_EXEC_RULE_BODIES[rule_index]}:$rule_suffix"
+            printf '[WARNING] Skipping invalid execution approval rule (%s): %s\n' "$_EXEC_PARSE_DETAIL" "$rule_text" >&2
+            continue
+        elif (( status == 2 )); then
+            check_error=true
+            continue
+        elif (( status == 3 )); then
+            path_denied=true
+            if [[ "$policy" == deny ]]; then denied=true; fi
+            continue
+        elif (( status != 0 )); then
+            continue
         fi
+        case "$policy" in
+            deny) denied=true ;;
+            propose) proposed=true ;;
+            allow)
+                if [[ "$matched_allow" != true ]]; then
+                    allowed_args=("${_EXEC_MATCHED_OUTPUT[@]}")
+                    matched_allow=true
+                fi
+                ;;
+        esac
     done
-
     if [[ "$check_error" == true ]]; then
         return 2
     elif [[ "$denied" == true ]]; then
         decision_ref=deny
     elif [[ "$path_denied" == true && "$matched_allow" != true ]]; then
         decision_ref=deny
-    elif [[ "$proposed" == true && "$path_denied" != true ]]; then
-        decision_ref=propose
     elif [[ "$matched_allow" == true ]]; then
-        local root_check_failed=false
-        if [[ "$allowed_default_root" == true ]]; then
-            local -a checked_roots=()
-            local root_check_status
-            workspace_root="$(resolve_workspace_root)"
-            [[ -n "$workspace_root" ]] || return 2
-            local -a default_root_options=(--minimum 1 --default-root .)
-            if [[ "$allowed_recursive" == true ]]; then
-                default_root_options+=(--depth "$allowed_recursive_depth")
-            fi
-            if approval_file_expand_and_check_paths checked_roots "$workspace_root" strict "${default_root_options[@]}"; then
-                :
-            else
-                root_check_status=$?
-                case "$root_check_status" in
-                    1|2|4|5) root_check_failed=true ;;
-                    *) return 2 ;;
-                esac
-            fi
-        fi
-        if [[ "$root_check_failed" == true ]]; then
-            policy="$(get_setting default_exec_policy)"
-            case "$policy" in
-                allow|propose|deny) decision_ref="$policy" ;;
-                *) decision_ref=propose ;;
-            esac
-            if [[ "$decision_ref" == allow ]]; then
-                args_ref=("${call_args[@]}")
-            fi
-        else
-            args_ref=("${allowed_args[@]}")
-            decision_ref=allow
-        fi
+        decision_ref=allow
+        args_ref=("${allowed_args[@]}")
+    elif [[ "$proposed" == true ]]; then
+        decision_ref=propose
     else
         policy="$(get_setting default_exec_policy)"
         case "$policy" in
             allow|propose|deny) decision_ref="$policy" ;;
             *) decision_ref=propose ;;
         esac
-        if [[ "$decision_ref" == allow ]]; then
-            args_ref=("${call_args[@]}")
-        fi
+        if [[ "$decision_ref" == allow ]]; then args_ref=("${call_args[@]}"); fi
+    fi
+    if [[ "$decision_ref" == deny ]]; then
+        local type_denial_message
+        for type_denial_message in "${_EXEC_TYPE_DENIAL_MESSAGES[@]}"; do
+            printf '%s\n' "$type_denial_message" >&2
+        done
     fi
     return 0
 }
 
-
-# Parse a limited-shell command line and expand its pathname patterns in one
+# Parse a limited-shell command line and expand pathname patterns in one
 # operation. Callers should use this instead of invoking the two stages
-# separately.
-# Usage: exec_parse_and_expand_command_line <output-array-name> <command-line> <basepath>
-# Returns 2 if parsing or expansion fails. The output array is left unchanged
-# on failure.
+# separately. The output array is unchanged on failure.
 exec_parse_and_expand_command_line() {
-    local output_name="$1"
-    local command_line="$2"
-    local basepath="$3"
-    if [[ -z "$output_name" || ! -d "$basepath" ]]; then
-        return 2
-    fi
-
+    local output_name="$1" command_line="$2" basepath="$3"
+    [[ -n "$output_name" && -d "$basepath" ]] || return 2
     local -a raw_words=() final_words=()
-    if ! parse_command_line raw_words "$command_line"; then
-        return 2
-    fi
-    if ! expand_command_line final_words raw_words "$basepath"; then
-        return 2
-    fi
-
+    if ! parse_command_line raw_words "$command_line"; then return 2; fi
+    if ! expand_command_line final_words raw_words "$basepath"; then return 2; fi
     local -n output_ref="$output_name"
     output_ref=("${final_words[@]}")
 }
