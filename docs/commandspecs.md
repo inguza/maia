@@ -70,18 +70,16 @@ a'...'			repeated one or more times [implementation note done, also with groups 
 ... (not any of above)	match using glob [implementation note: probably just exact match so far ]
 ```
 
-Alternatives (|) are evaluated independently. All matching alternatives are applied, and their implications are
-cumulative. The order of alternatives does not affect the result.
+Notes:
 
-'&' is evaluated before '|'.
-
-Grouping affect operator precedence.
-
-Repetitions are matched greedily, no backtracking.
-
-Wih glob means bash pattern matching and it must match the entire token.
-
-When an expected command is injected it is injected just before the token that it should try to match.
+* Alternatives (|) are evaluated independently. All matching alternatives are applied, and their implications are
+  cumulative. The order of alternatives does not affect the result.
+* '&' is evaluated before '|'.
+* Grouping affect operator precedence.
+* Repetitions are matched greedily, no backtracking.
+* Wih glob means bash pattern matching and it must match the entire token.
+* When an expected command is injected it is injected just before the token that it should try to match.
+* The first word of the string must only be a command name or a regexp where the regexp do not contain a whitespace
 
 ## Types
 

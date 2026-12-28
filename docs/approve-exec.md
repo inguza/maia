@@ -50,6 +50,8 @@ allows profiles with no declared effects and profiles declaring `write`, but
 not profiles declaring `push`. Execution effects do not imply file-operation
 effects; file approvals use their own implications.
 
+Commands with whitespace will always be denied
+
 A bare grant, whether it names one profile or uses a wildcard, allows only
 matching profiles with no declared effects. A profile that declares effects
 must be granted with an explicit effect suffix (for example `util-grep:write`

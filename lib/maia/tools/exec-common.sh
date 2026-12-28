@@ -12,7 +12,8 @@
 # only concrete :exec/:deny/:propose rules.
 
 _EXEC_APPROVAL_RULES_LOADED=false
-declare -a _EXEC_RULE_BODIES=() _EXEC_RULE_POLICIES=()
+_EXEC_APPROVAL_RULES_COMMAND=""
+declare -a _EXEC_RULE_BODIES=() _EXEC_RULE_POLICIES=() _EXEC_RULE_ROOTS=()
 declare -a _EXEC_EXPANDED_PATHS=() _EXEC_TYPE_DENIAL_MESSAGES=() _EXEC_MATCH_VIRTUAL=()
 _EXEC_EXPANDED_FILTERED_COUNT=0
 _EXEC_PARSE_DETAIL=""
@@ -1317,8 +1318,37 @@ _exec_eval_node() {
     esac
 }
 
+_exec_rule_command_matches() {
+    local rule="$1" command="$2" reason_name="$3" body suffix leading_command status
+    local -n reason_ref="$reason_name"
+    reason_ref=""
+    if ! approval_rule_split_suffix "$rule" body suffix; then
+        reason_ref="invalid rule suffix"
+        return 2
+    fi
+    read -r leading_command _ <<< "$body"
+    if [[ -z "$leading_command" ]]; then
+        reason_ref="missing leading command pattern"
+        return 2
+    fi
+    case "$leading_command" in
+        '['*|'{'*|'<'*|'!'|'~e'|'~a'|'|'|'&'|'=>')
+            reason_ref="leading groups, types, and operators are not allowed"
+            return 2
+            ;;
+    esac
+    _exec_match_pattern "$leading_command" "$command"
+    status=$?
+    if (( status == 2 )); then
+        reason_ref="invalid leading command regular expression"
+    fi
+    return "$status"
+}
+
 _exec_compile_rule() {
-    local rule="$1" reason_name="$2" body suffix ast_root
+    local rule="$1" reason_name="$2" rule_index="$3" body suffix ast_root
+    local types_name="_EXEC_RULE_AST_TYPES_${3}" values_name="_EXEC_RULE_AST_VALUES_${3}"
+    local children_name="_EXEC_RULE_AST_CHILDREN_${3}" minima_name="_EXEC_RULE_AST_MINIMA_${3}" maxima_name="_EXEC_RULE_AST_MAXIMA_${3}"
     local -n reason_ref="$reason_name"
     local -a spec_tokens=() node_types=() node_values=() node_children=() node_minima=() node_maxima=()
     reason_ref="suffix"
@@ -1345,6 +1375,14 @@ _exec_compile_rule() {
         fi
         return 1
     fi
+    declare -g -a "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name"
+    local -n stored_types="$types_name" stored_values="$values_name" stored_children="$children_name" stored_minima="$minima_name" stored_maxima="$maxima_name"
+    stored_types=("${node_types[@]}")
+    stored_values=("${node_values[@]}")
+    stored_children=("${node_children[@]}")
+    stored_minima=("${node_minima[@]}")
+    stored_maxima=("${node_maxima[@]}")
+    _EXEC_RULE_ROOTS+=("$ast_root")
     case "$suffix" in
         exec) _EXEC_RULE_POLICIES+=(allow) ;;
         deny) _EXEC_RULE_POLICIES+=(deny) ;;
@@ -1354,12 +1392,18 @@ _exec_compile_rule() {
 }
 
 _exec_load_approval_rules() {
-    if [[ "$_EXEC_APPROVAL_RULES_LOADED" == true ]]; then
+    local command="$1"
+    if [[ "$_EXEC_APPROVAL_RULES_LOADED" == true && "$_EXEC_APPROVAL_RULES_COMMAND" == "$command" ]]; then
         return 0
     fi
-    local session_path cache_file rule compile_error
+    local session_path cache_file rule compile_error candidate_status rule_index old_index
+    for ((old_index=0; old_index<${#_EXEC_RULE_ROOTS[@]}; old_index++)); do
+        unset -v "_EXEC_RULE_AST_TYPES_${old_index}" "_EXEC_RULE_AST_VALUES_${old_index}" "_EXEC_RULE_AST_CHILDREN_${old_index}" "_EXEC_RULE_AST_MINIMA_${old_index}" "_EXEC_RULE_AST_MAXIMA_${old_index}"
+    done
     _EXEC_RULE_BODIES=()
     _EXEC_RULE_POLICIES=()
+    _EXEC_RULE_ROOTS=()
+    _EXEC_APPROVAL_RULES_LOADED=false
     session_path="$(resolve_session_path)"
     if [[ -z "$session_path" ]]; then
         return 1
@@ -1368,13 +1412,23 @@ _exec_load_approval_rules() {
     if [[ -f "$cache_file" ]]; then
         while IFS= read -r rule || [[ -n "$rule" ]]; do
             if approval_rule_parse_line "$rule" rule; then
-                if ! _exec_compile_rule "$rule" compile_error; then
+                _exec_rule_command_matches "$rule" "$command" compile_error
+                candidate_status=$?
+                if (( candidate_status == 1 )); then
+                    continue
+                elif (( candidate_status != 0 )); then
+                    printf '[WARNING] Skipping invalid execution approval rule (%s) in %s: %s\n' "$compile_error" "$cache_file" "$rule" >&2
+                    continue
+                fi
+                rule_index=${#_EXEC_RULE_BODIES[@]}
+                if ! _exec_compile_rule "$rule" compile_error "$rule_index"; then
                     printf '[WARNING] Skipping invalid execution approval rule (%s) in %s: %s\n' "$compile_error" "$cache_file" "$rule" >&2
                     continue
                 fi
             fi
         done < "$cache_file" || return 1
     fi
+    _EXEC_APPROVAL_RULES_COMMAND="$command"
     _EXEC_APPROVAL_RULES_LOADED=true
 }
 
@@ -1382,8 +1436,10 @@ _exec_rule_matches() {
     local rule_index="$1" command="$2" path_denied_name="$3" filter_count_name="$4" filter_accepted_name="$5"
     shift 5
     local -n path_denied="$path_denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
-    local -a argv=("$command" "$@") spec_tokens=() node_types=() node_values=() node_children=() node_minima=() node_maxima=()
-    local parse_index=0 argument_index=0 ast_root status item minimum=1 arg_slot
+    local types_name="_EXEC_RULE_AST_TYPES_${rule_index}" values_name="_EXEC_RULE_AST_VALUES_${rule_index}"
+    local children_name="_EXEC_RULE_AST_CHILDREN_${rule_index}" minima_name="_EXEC_RULE_AST_MINIMA_${rule_index}" maxima_name="_EXEC_RULE_AST_MAXIMA_${rule_index}"
+    local -a argv=("$command" "$@")
+    local argument_index=0 ast_root="${_EXEC_RULE_ROOTS[rule_index]}" status item minimum=1 arg_slot
     local -a prior_denials=() active_implications=(F1 Pl Pr H) active_ensures=()
     local denied_by_type=false path_filter_count=0 path_filter_accepted=0
     prior_denials=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
@@ -1397,17 +1453,7 @@ _exec_rule_matches() {
     filter_count=0
     filter_accepted=0
     _EXEC_PARSE_DETAIL=""
-    if ! _exec_lex "${_EXEC_RULE_BODIES[rule_index]}" spec_tokens; then
-        _EXEC_PARSE_DETAIL="lex error in specification: ${_EXEC_RULE_BODIES[rule_index]}"
-        return 4
-    fi
-    if ! _exec_parse_spec_iterative spec_tokens node_types node_values node_children node_minima node_maxima ast_root; then
-        if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
-            _EXEC_PARSE_DETAIL="could not parse specification: ${_EXEC_RULE_BODIES[rule_index]}"
-        fi
-        return 4
-    fi
-    _exec_eval_node "$ast_root" node_types node_values node_children node_minima node_maxima argv argument_index active_implications active_ensures denied_by_type path_filter_count path_filter_accepted
+    _exec_eval_node "$ast_root" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" argv argument_index active_implications active_ensures denied_by_type path_filter_count path_filter_accepted
     status=$?
     if (( status != 0 )); then
         _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
@@ -1454,7 +1500,7 @@ exec_approval_decision() {
     local -a call_args=() allowed_args=()
     shift
     call_args=("$@")
-    _exec_load_approval_rules || return 2
+    _exec_load_approval_rules "$command" || return 2
     for ((rule_index=0; rule_index<${#_EXEC_RULE_BODIES[@]}; rule_index++)); do
         candidate_path_denied=false
         local candidate_filter_count=0 candidate_filter_accepted=0
