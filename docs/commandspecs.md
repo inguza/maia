@@ -81,6 +81,27 @@ Notes:
 * When an expected command is injected it is injected just before the token that it should try to match.
 * The first word of the string must only be a command name or a regexp where the regexp do not contain a whitespace
 
+## Approval order
+
+The matching is done in the following order:
+
+1. First make a scan of the first word of each rule and match against the command name
+   This means that the first word must not contain whitespace, and naturally not be a group.
+   Regexp is allowed if it does not have a whitespace in it. Commands with whitespace is always
+   denied.
+2. Among the rules matching 1 above. Evaluate them in appearance order.
+   - A `:deny` rule means the command is denied and further evaluation is stopped.
+   - A `:propose` rule can have two outcomes. Further evaluation is stopped in any case.
+     If a type evaluation result is deny the outcome is the same as `:deny`.
+     In all other cases, the command is not executed and a change proposal is created.
+3. All matching `:exec` rules are considered together and is evalulated as foolows.
+  - All allow -> allow
+  - All deny -> deny
+  - Else -> propose
+4. If ther eare no matching rules the default is to propose.
+
+A matcher/checker error aborts the decision.
+
 ## Types
 
 Types are used to describe the functionality.
