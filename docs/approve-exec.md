@@ -35,7 +35,8 @@ Definitions, grants, and direct rules may be entered in either the Exec or
 Execdef approval tab. They are combined when MAIA determines which commands
 are allowed.
 
-In addition types, may be declared.
+It is also possible to deny or declare a match for change proposal using the
+`:deny` or `:propose` syntax.
 
 ## Rule elements
 
