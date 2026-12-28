@@ -1,56 +1,56 @@
 # These rules have a minor security problem since many can see things in parent directories as well.
 
 -s | --short | -b | --branch:type status-opt
-git status => R [ <status-opt> ]... [--] <path:list>...:define git-status
-git status => R [ <status-opt> ]... [--] ~a . <path:list>:define git-status
+git status => T [ <status-opt> ]... [--] <path:list>...:define git-status
+git status => T [ <status-opt> ]... [--] ~a . <path:list>:define git-status
 
 --no-decorate | --source:type log-opt
 git log [ <log-opt> ]... [--] <path:list>...:define git-log
 git log [ <log-opt> ]... [--] ~a . <path:list>:define git-log
 
-git show => R [--abbrev-commit | --oneline]... [<operand>]... ~a . <path:read>:define git-show
+git show => T [--abbrev-commit | --oneline]... [<operand>]... ~a . <path:read>:define git-show
 
 # Missing functionality to make this correct
 -s | --no-patch | --raw | --minimal | --name-only | --name-status | --no-color | -R | --quiet | --no-prefix | --cached | --merge-base:type diff-opt
-git diff => R [ <diff-opt> ]... /.*\.\.\..*/ [--] <path:read>...:define git-diff
-git diff => R [ <diff-opt> ]... /.*\.\.\..*/ [--] ~a . <path:read>:define git-diff
-git diff => R [ <diff-opt> ]... [--] <path:read>...:define git-diff
-git diff => R [ <diff-opt> ]... [--] ~a . <path:read>:define git-diff
-git diff => R [ <diff-opt> ]... <operand> [--] <path:read>...:define git-diff
-git diff => R [ <diff-opt> ]... <operand> [--] ~a . <path:read>:define git-diff
+git diff => T [ <diff-opt> ]... /.*\.\.\..*/ [--] <path:read>...:define git-diff
+git diff => T [ <diff-opt> ]... /.*\.\.\..*/ [--] ~a . <path:read>:define git-diff
+git diff => T [ <diff-opt> ]... [--] <path:read>...:define git-diff
+git diff => T [ <diff-opt> ]... [--] ~a . <path:read>:define git-diff
+git diff => T [ <diff-opt> ]... <operand> [--] <path:read>...:define git-diff
+git diff => T [ <diff-opt> ]... <operand> [--] ~a . <path:read>:define git-diff
 
-git add => R [-f | --force | --dry-run | -N | --intent-to-add | --refresh]... [--] <path:read>...:define git-add:write
+git add => T [-f | --force | --dry-run | -N | --intent-to-add | --refresh]... [--] <path:read>...:define git-add:write
 
 # There is no way to specify that it can write to the local git repo
-git commit => R [--dry-run | --short | -q | --quiet | -m /.*/]... [--] <path:read>...:define git-commit:write
+git commit => T [--dry-run | --short | -q | --quiet | -m /.*/]... [--] <path:read>...:define git-commit:write
 
 --soft | --mixed | --hard | --merge | -q | --quiet | --no-refresh:type reset-opt
-git reset => R [ <reset-opt> ]... <path:write>...:define git-reset:write
-git reset => R [ <reset-opt> ]... ~a . <path:write>:define git-reset:write
-git reset => R [ <reset-opt> ]... <operand> ~a . <path:write>:define git-reset:write
-git reset => R [ <reset-opt> ]... <operand> [--] <path:write>...:define git-reset:write
+git reset => T [ <reset-opt> ]... <path:write>...:define git-reset:write
+git reset => T [ <reset-opt> ]... ~a . <path:write>:define git-reset:write
+git reset => T [ <reset-opt> ]... <operand> ~a . <path:write>:define git-reset:write
+git reset => T [ <reset-opt> ]... <operand> [--] <path:write>...:define git-reset:write
 
-git restore => R [-m | --merge]... [--] <path:write>...:define git-restore:write
+git restore => T [-m | --merge]... [--] <path:write>...:define git-restore:write
 
-git clean => R [-f | --force | -n | --dry-run | -q | --quiet | -x | -X | -d]... [--] [<path:write>]... ~a . <path:write>:define git-clean:write
+git clean => T [-f | --force | -n | --dry-run | -q | --quiet | -x | -X | -d]... [--] [<path:write>]... ~a . <path:write>:define git-clean:write
 
-git switch => R [-f | --force | -q | --quiet]... <operand> ~a . <path:read>:define git-switch:write
-git switch => R { -c | -C } <operand> ~a . <path:write>:define git-switch:write
+git switch => T [-f | --force | -q | --quiet]... <operand> ~a . <path:read>:define git-switch:write
+git switch => T { -c | -C } <operand> ~a . <path:write>:define git-switch:write
 
-git rebase => R [--continue | --skip | --abort | --quit | -q | --quiet | -f | --force-rebase | --no-ff]... [<operand>]... ~a . <path:write>:define git-rebase:write
+git rebase => T [--continue | --skip | --abort | --quit | -q | --quiet | -f | --force-rebase | --no-ff]... [<operand>]... ~a . <path:write>:define git-rebase:write
 
-git merge => R [--continue | --abort | --quit | --apply | -q | --quiet | --commit | --no-commit | -ff | --ff-only | --no-ff | --squash | --no-squash | --stat | -n | --no-stat]... [<operand>]... ~a . <path:write>:define git-merge:write
+git merge => T [--continue | --abort | --quit | --apply | -q | --quiet | --commit | --no-commit | -ff | --ff-only | --no-ff | --squash | --no-squash | --stat | -n | --no-stat]... [<operand>]... ~a . <path:write>:define git-merge:write
 
-git revert => R --no-edit [--no-edit | -n | --no-commit | --continue | --skip | --quit | --abort]... [<operand>]... ~a . <path:write>:define git-revert:write
+git revert => T --no-edit [--no-edit | -n | --no-commit | --continue | --skip | --quit | --abort]... [<operand>]... ~a . <path:write>:define git-revert:write
 
 git branch [-d | -D | -c | -C | -m | -M]... [<operand>]...:define git-branch:write
 
-git rm => R [-f | --force | -n | --dry-run | -r | --cached | -q | --quiet]... [--] <path:write>...:define git-rm:write
+git rm => T [-f | --force | -n | --dry-run | -r | --cached | -q | --quiet]... [--] <path:write>...:define git-rm:write
 
-git mv => RS [-f | --force | -n | --dry-run]... <path:write>...:define git-mv:write
+git mv => TS [-f | --force | -n | --dry-run]... <path:write>...:define git-mv:write
 
-git pull => R [-q | --quiet | --rebase | --ff-only | --ff | --no-ff]... [<operand>]... ~a . <path:write>:define git-pull:write+network
+git pull => T [-q | --quiet | --rebase | --ff-only | --ff | --no-ff]... [<operand>]... ~a . <path:write>:define git-pull:write+network
 
-git push => R [-q | --quiet]... [<operand>]... ~a . <path:write>:define git-push:push
+git push => T [-q | --quiet]... [<operand>]... ~a . <path:write>:define git-push:push
 
-git fetch => R [-q | --quiet | -f | --force | -t | --tags | -n | --no-tags | --stdin]... [<operand>]... ~a <path:write>:define git-fetch:write+network
+git fetch => T [-q | --quiet | -f | --force | -t | --tags | -n | --no-tags | --stdin]... [<operand>]... ~a <path:write>:define git-fetch:write+network

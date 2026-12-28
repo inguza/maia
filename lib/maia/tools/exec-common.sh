@@ -20,6 +20,8 @@ _EXEC_EXPANDED_FILTERED_COUNT=0
 _EXEC_PATH_PROPOSED=false
 _EXEC_PARSE_DETAIL=""
 _EXEC_PARSE_TEMP_SERIAL=0
+declare -gA _EXEC_IMPLICATION_ADDITIONS=() _EXEC_IMPLICATION_WITHDRAWALS=()
+_EXEC_TRACK_IMPLICATION_CHANGES=false
 
 _exec_literal_token() {
     local value="$1"
@@ -311,115 +313,155 @@ _exec_lex() {
     return 0
 }
 
-_exec_add_implication() {
-    local implication="$1" implications_name="$2" item
+_exec_copy_implications() {
+    local source_name="$1" destination_name="$2" key
+    local -n source_ref="$source_name" destination_ref="$destination_name"
+    destination_ref=()
+    for key in "${!source_ref[@]}"; do
+        destination_ref["$key"]="${source_ref[$key]}"
+    done
+}
+
+# Merge one value into an implication family using that family's cumulative
+# ordering. This is shared by sequential effects and matching alternatives.
+_exec_merge_implication_value() {
+    local implications_name="$1" family="$2" value="$3" current
     local -n implications="$implications_name"
-    for item in "${implications[@]}"; do
-        if [[ "$item" == "$implication" ]]; then
-            return 0
-        fi
-    done
-    implications+=("$implication")
+    if [[ ! -v implications[$family] ]]; then
+        implications["$family"]="$value"
+        return 0
+    fi
+    current="${implications[$family]}"
+    case "$family" in
+        T|F)
+            if (( value > current )); then
+                implications["$family"]="$value"
+            fi
+            ;;
+        R)
+            if [[ "$value" == r ]]; then
+                implications[R]=r
+            fi
+            ;;
+        W)
+            if [[ "$value" == w ]]; then
+                implications[W]=w
+            fi
+            ;;
+        H|O|S)
+            implications["$family"]=1
+            ;;
+        *)
+            return 2
+            ;;
+    esac
 }
 
-_exec_remove_implication() {
-    local implication="$1" implications_name="$2" item
+# Apply a family value and record the effective value as an explicit addition
+# when evaluating a branch for cumulative alternative merging.
+_exec_apply_implication_value() {
+    local implications_name="$1" family="$2" value="$3"
     local -n implications="$implications_name"
-    local -a kept=()
-    for item in "${implications[@]}"; do
-        case "$implication:$item" in
-            R:R*|F:F*) ;;
-            *)
-                if [[ "$item" != "$implication" ]]; then
-                    kept+=("$item")
-                fi
-                ;;
-        esac
-    done
-    implications=("${kept[@]}")
+    if ! _exec_merge_implication_value "$implications_name" "$family" "$value"; then
+        return 2
+    fi
+    if [[ "$_EXEC_TRACK_IMPLICATION_CHANGES" == true ]]; then
+        _exec_merge_implication_value _EXEC_IMPLICATION_ADDITIONS "$family" "${implications[$family]}"
+        return $?
+    fi
 }
 
-_exec_normalize_count() {
-    local value="$1" output_name="$2" normalized
-    local -n output_ref="$output_name"
-    [[ "$value" =~ ^[0-9]+$ ]] || return 1
-    normalized="$value"
-    while [[ ${#normalized} -gt 1 && "${normalized:0:1}" == 0 ]]; do
-        normalized="${normalized:1}"
-    done
-    if ((${#normalized} > 10)); then
-        return 1
-    fi
-    if (( 10#$normalized > 2147483647 )); then
-        return 1
-    fi
-    output_ref="$normalized"
-}
-
+# Implication state is keyed by family: R=l/r and W=a/w. A withdrawal
+# removes the family; e.g. !RRl means unset R, then set R=l.
 _exec_apply_implications() {
-    local expression="$1" implications_name="$2" index=0 length=${#1} item digits normalized
-    (( length > 0 )) || return 2
+    local expression="$1" implications_name="$2" index=0 length=${#1}
+    local -n implications="$implications_name"
+
+    if (( length == 0 )); then
+        return 2
+    fi
+
     while (( index < length )); do
-        case "${expression:index:1}" in
-            H|O|S)
-                item="${expression:index:1}"
-                index=$((index + 1))
-                _exec_add_implication "$item" "$implications_name"
-                ;;
-            R|F)
-                item="${expression:index:1}"
-                index=$((index + 1))
-                digits=""
-                while (( index < length )) && [[ "${expression:index:1}" =~ [0-9] ]]; do
-                    digits+="${expression:index:1}"
-                    index=$((index + 1))
-                done
-                if [[ "$item" == F && -z "$digits" ]]; then
+        local family="${expression:index:1}"
+        index=$((index + 1))
+        case "$family" in
+            '!')
+                if (( index >= length )); then
                     return 2
                 fi
-                if [[ -n "$digits" ]]; then
-                    _exec_normalize_count "$digits" normalized || return 2
-                    digits="$normalized"
-                fi
-                _exec_add_implication "$item$digits" "$implications_name"
-                ;;
-            P)
-                item="${expression:index:2}"
-                case "$item" in
-                    Pl|Pr|Pw|Pa)
-                        index=$((index + 2))
-                        _exec_add_implication "$item" "$implications_name"
+                family="${expression:index:1}"
+                index=$((index + 1))
+                case "$family" in
+                    H|O|S|T|F|R|W)
+                        unset 'implications[$family]'
+                        if [[ "$_EXEC_TRACK_IMPLICATION_CHANGES" == true ]]; then
+                            _EXEC_IMPLICATION_WITHDRAWALS["$family"]=1
+                            unset '_EXEC_IMPLICATION_ADDITIONS[$family]'
+                        fi
                         ;;
-                    *) return 2 ;;
+                    *)
+                        return 2
+                        ;;
                 esac
+                continue
                 ;;
-            *) return 2 ;;
+            H|O|S)
+                if ! _exec_apply_implication_value "$implications_name" "$family" 1; then
+                    return 2
+                fi
+                ;;
+            T|F)
+                local value=""
+                while (( index < length )) && [[ "${expression:index:1}" =~ [0-9] ]]; do
+                    value+="${expression:index:1}"
+                    index=$((index + 1))
+                done
+                if [[ "$family" == F && -z "$value" ]]; then
+                    return 2
+                fi
+                if [[ -z "$value" ]]; then
+                    value=9223372036854775807
+                fi
+                if ! _exec_apply_implication_value "$implications_name" "$family" "$value"; then
+                    return 2
+                fi
+                ;;
+            R|W)
+                local value="${expression:index:1}"
+                case "$family:$value" in
+                    R:l|R:r|W:a|W:w)
+                        index=$((index + 1))
+                        ;;
+                    *)
+                        if [[ "$family" == R ]]; then
+                            value=r
+                        else
+                            value=w
+                        fi
+                        ;;
+                esac
+                if ! _exec_apply_implication_value "$implications_name" "$family" "$value"; then
+                    return 2
+                fi
+                ;;
+            *)
+                return 2
+                ;;
         esac
-    done
-}
-
-_exec_withdraw_implications() {
-    local expression="$1" implications_name="$2"
-    local -a withdrawn=()
-    _exec_apply_implications "$expression" withdrawn || return 2
-    local implication
-    for implication in "${withdrawn[@]}"; do
-        _exec_remove_implication "$implication" "$implications_name"
     done
 }
 
 _exec_type_matches() {
-    local type_name="$1" token="$2" function_name item message status
-    shift 2
-    local -a effective_implications=()
-    for item in "$@"; do
-        case "$item" in
-            H|S|F*) ;;
-            *) effective_implications+=("$item") ;;
-        esac
+    local type_name="$1" token="$2" implications_name="$3" message status item
+    local -n active_implications="$implications_name"
+    local -A effective_implications=()
+    for item in O R W T; do
+        if [[ -v active_implications["$item"] ]]; then
+            effective_implications["$item"]="${active_implications[$item]}"
+        fi
     done
-    function_name="maia_command_type_${type_name//:/_}"
-    if message="$("$function_name" "$token" "${effective_implications[@]}" 2>&1 >/dev/null)"; then
+    local function_name="maia_command_type_${type_name//:/_}"
+    if message="$("$function_name" "$token" effective_implications 2>&1 >/dev/null)"; then
         status=0
     else
         status=$?
@@ -430,64 +472,47 @@ _exec_type_matches() {
     return "$status"
 }
 
-maia_command_type_arg() { return 0; }
-maia_command_type_argument() { return 0; }
-maia_command_type_option() { [[ "$1" == -* && "$1" != '-' ]]; }
-maia_command_type_short_opt() { [[ "$1" =~ ^-[[:alnum:]]$ ]]; }
-maia_command_type_long_opt() { [[ "$1" =~ ^--[[:alnum:]][[:alnum:]-]*$ ]]; }
+# Type implementations
+maia_command_type_arg() {
+    return 0
+}
+maia_command_type_argument() {
+    return 0
+}
+maia_command_type_option() {
+    [[ "$1" == -* && "$1" != '-' ]]
+}
+maia_command_type_short_opt() {
+    [[ "$1" =~ ^-[[:alnum:]]$ ]]
+}
+maia_command_type_long_opt() {
+    [[ "$1" =~ ^--[[:alnum:]][[:alnum:]-]*$ ]]
+}
 maia_command_type_operand() {
-    local token="$1" implication
-    shift
-    for implication in "$@"; do
-        if [[ "$implication" == O ]]; then
-            return 0
-        fi
-    done
+    local token="$1" implications_name="$2"
+    local -n implications="$implications_name"
+    if [[ -v implications[O] ]]; then
+        return 0
+    fi
     if [[ "$token" != -* || "$token" == '-' ]]; then
         return 0
     fi
     return 1
 }
-maia_command_type_path() { maia_command_type_operand "$@"; }
-maia_command_type_path_list() { maia_command_type_operand "$@"; }
-maia_command_type_path_read() { maia_command_type_operand "$@"; }
-maia_command_type_path_write() { maia_command_type_operand "$@"; }
-maia_command_type_path_append() { maia_command_type_operand "$@"; }
-
-_exec_implication_value() {
-    local prefix="$1" implications_name="$2" item value selected=""
-    local -n implications="$implications_name"
-    for item in "${implications[@]}"; do
-        if [[ "$prefix" == R && "$item" == R* ]]; then
-            value="${item#R}"
-            if [[ -z "$value" ]]; then
-                selected=unlimited
-            elif [[ "$selected" != unlimited ]] && { [[ -z "$selected" ]] || (( value > selected )); }; then
-                selected="$value"
-            fi
-        elif [[ "$prefix" == F && "$item" == F* ]]; then
-            value="${item#F}"
-            if [[ -z "$value" ]]; then
-                value=1
-            fi
-            if [[ -z "$selected" ]] || (( value > selected )); then
-                selected="$value"
-            fi
-        elif [[ "$item" == "$prefix" ]]; then
-            selected="$item"
-        fi
-    done
-    if [[ -n "$selected" ]]; then
-        if [[ "$prefix" == R && "$selected" == unlimited ]]; then
-            printf 'R\n'
-        elif [[ "$prefix" == R || "$prefix" == F ]]; then
-            printf '%s%s\n' "$prefix" "$selected"
-        else
-            printf '%s\n' "$selected"
-        fi
-        return 0
-    fi
-    return 1
+maia_command_type_path() {
+    maia_command_type_operand "$@"
+}
+maia_command_type_path_list() {
+    maia_command_type_operand "$@"
+}
+maia_command_type_path_read() {
+    maia_command_type_operand "$@"
+}
+maia_command_type_path_write() {
+    maia_command_type_operand "$@"
+}
+maia_command_type_path_append() {
+    maia_command_type_operand "$@"
 }
 
 # Expand or validate a path argument with the framework's existing path checker.
@@ -566,19 +591,17 @@ _exec_emit_atom() {
     local denied_name="$5" filter_count_name="$6" filter_accepted_name="$7" emit_output="${8:-true}"
     local -n output="$output_name" implications="$implications_name"
     local -n denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
-    local mode=none recursive=nonrecursive item status filtered=0 minimum=0 operation requested_operation file_decision file_rule recursive_deny_rule path policy_path checked_path absolute_path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status workspace_root recursive_scope recursive_tree recursive_denied symlink_found
+    local mode=none recursive=nonrecursive status filtered=0 minimum=0 operation requested_operation file_decision file_rule recursive_deny_rule path policy_path checked_path absolute_path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status workspace_root recursive_scope recursive_tree recursive_denied symlink_found
     local -a file_operations=() operation_paths=() recursive_paths=()
     if [[ "$type_name" == path || "$type_name" == path:* ]]; then
-        if item="$(_exec_implication_value R "$implications_name")"; then
-            recursive="${item#R}"
-            if [[ -z "$recursive" ]]; then recursive=unlimited; fi
+        if [[ -v implications[T] ]]; then
+            recursive="${implications[T]}"
         fi
-        if _exec_implication_value S "$implications_name" >/dev/null 2>&1; then
+        if [[ -v implications[S] ]]; then
             mode=strict
-        elif item="$(_exec_implication_value F "$implications_name")"; then
+        elif [[ -v implications[F] ]]; then
             mode=filter
-            minimum="${item#F}"
-            if [[ -z "$minimum" ]]; then minimum=1; fi
+            minimum="${implications[F]}"
         fi
         case "$type_name" in
             path:read) file_operations=(read) ;;
@@ -586,14 +609,16 @@ _exec_emit_atom() {
             path:write) file_operations=(write) ;;
             path:append) file_operations=(append) ;;
             path)
-                for item in "${implications[@]}"; do
-                    case "$item" in
-                        Pr) [[ " ${file_operations[*]} " == *' read '* ]] || file_operations+=(read) ;;
-                        Pl) [[ " ${file_operations[*]} " == *' list '* ]] || file_operations+=(list) ;;
-                        Pw) [[ " ${file_operations[*]} " == *' write '* ]] || file_operations+=(write) ;;
-                        Pa) [[ " ${file_operations[*]} " == *' append '* ]] || file_operations+=(append) ;;
-                    esac
-                done
+                if [[ "${implications[R]:-}" == l ]]; then
+                    file_operations+=(list)
+                elif [[ "${implications[R]:-}" == r ]]; then
+                    file_operations+=(read)
+                fi
+                if [[ "${implications[W]:-}" == a ]]; then
+                    file_operations+=(append)
+                elif [[ "${implications[W]:-}" == w ]]; then
+                    file_operations+=(write)
+                fi
                 ;;
         esac
         ((${#file_operations[@]} > 0)) || file_operations=(read)
@@ -810,7 +835,7 @@ _exec_ast_add() {
 }
 
 _exec_repetition_bounds() {
-    local token="$1" atom_name="$2" minimum_name="$3" maximum_name="$4" normalized atom_value minimum_value=1 maximum_value=1
+    local token="$1" atom_name="$2" minimum_name="$3" maximum_name="$4" atom_value minimum_value=1 maximum_value=1
     local -n atom_ref="$atom_name" minimum_ref="$minimum_name" maximum_ref="$maximum_name"
     atom_value="$token"
     if [[ "$token" == *'...' ]]; then
@@ -822,21 +847,11 @@ _exec_repetition_bounds() {
         maximum_value="${BASH_REMATCH[3]}"
         if [[ -z "$minimum_value" ]]; then
             minimum_value=0
-        else
-            if ! _exec_normalize_count "$minimum_value" normalized; then
-                return 2
-            fi
-            minimum_value="$normalized"
         fi
         if [[ -z "$maximum_value" ]]; then
             maximum_value=-1
-        else
-            if ! _exec_normalize_count "$maximum_value" normalized; then
-                return 2
-            fi
-            maximum_value="$normalized"
         fi
-        if (( maximum_value >= 0 && minimum_value > maximum_value )); then
+        if [[ "$maximum_value" != -1 ]] && (( 10#$minimum_value > 10#$maximum_value )); then
             return 2
         fi
     fi
@@ -870,12 +885,8 @@ _exec_parse_sequence() {
                 expression="${tokens[index]}"
             fi
             index=$((index + 1))
-            local implication_check=()
-            if [[ "$expression" == '!'* ]]; then
-                _exec_apply_implications "${expression#!}" implication_check || return 2
-            else
-                _exec_apply_implications "$expression" implication_check || return 2
-            fi
+            local -A implication_check=()
+            _exec_apply_implications "$expression" implication_check || return 2
             child="${children[${#children[@]}-1]}"
             _exec_ast_add effect "$expression" "$child" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" child
             children[${#children[@]}-1]="$child"
@@ -1187,7 +1198,10 @@ _exec_eval_node() {
     local -n types="$types_name" values="$values_name" child_lists="$children_name" minima="$minima_name" maxima="$maxima_name"
     local -n args="$args_name" index="$index_name" implications="$implications_name" ensures="$ensures_name" denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
     local child value type_name status item base_index best_index matched branch_denied best_denied repetitions maximum minimum start_index expression
-    local -a base_implications=() base_ensures=() best_implications=() best_ensures=() merged_implications=() merged_ensures=() saved_output=() best_output=() saved_args=() saved_virtual=() selected_args=() selected_virtual=()
+    local -A base_implications=() best_implications=() merged_implications=()
+    local -A saved_implication_additions=() saved_implication_withdrawals=() before_implication_additions=() before_implication_withdrawals=()
+    local -A repeat_implication_additions=() repeat_implication_withdrawals=()
+    local -a base_ensures=() best_ensures=() merged_ensures=() saved_output=() best_output=() saved_args=() saved_virtual=() selected_args=() selected_virtual=()
     case "${types[node]}" in
         atom)
             if (( index >= ${#args[@]} )); then
@@ -1201,14 +1215,15 @@ _exec_eval_node() {
             item="${values[node]}"
             if [[ "$item" == '<'*'>' ]]; then
                 type_name="${item:1:${#item}-2}"
-                local -a type_implications=("${implications[@]}")
+                local -A type_implications=()
+                _exec_copy_implications "$implications_name" type_implications
                 case "$type_name" in
-                    path:list) _exec_add_implication Pl type_implications ;;
-                    path:read) _exec_add_implication Pr type_implications ;;
-                    path:write) _exec_add_implication Pw type_implications ;;
-                    path:append) _exec_add_implication Pa type_implications ;;
+                    path:list) type_implications[R]=l ;;
+                    path:read) type_implications[R]=r ;;
+                    path:write) type_implications[W]=w ;;
+                    path:append) type_implications[W]=a ;;
                 esac
-                _exec_type_matches "$type_name" "$value" "${type_implications[@]}"
+                _exec_type_matches "$type_name" "$value" type_implications
                 status=$?
                 if (( status == 1 )); then
                     return 1
@@ -1233,7 +1248,7 @@ _exec_eval_node() {
             fi
             index=$((index + 1))
             if [[ "$value" == '--' ]]; then
-                _exec_add_implication O "$implications_name"
+                        implications[O]=true
             fi
             if [[ "$emit_output" == true ]]; then
                 _EXEC_MATCHED_OUTPUT+=("$value")
@@ -1274,11 +1289,7 @@ _exec_eval_node() {
                 return "$status"
             fi
             expression="${values[node]}"
-            if [[ "$expression" == '!'* ]]; then
-                _exec_withdraw_implications "${expression#!}" "$implications_name" || return 2
-            else
-                _exec_apply_implications "$expression" "$implications_name" || return 2
-            fi
+            _exec_apply_implications "$expression" "$implications_name" || return 2
             return 0
             ;;
         negate)
@@ -1286,10 +1297,12 @@ _exec_eval_node() {
             base_index="$index"
             local saved_path_proposed="$_EXEC_PATH_PROPOSED" saved_denied="$denied" saved_filter_count="$filter_count" saved_filter_accepted="$filter_accepted"
             local -a saved_type_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}") saved_paths=("${_EXEC_MATCHED_PATHS[@]}") probe_messages=()
+            _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS saved_implication_additions
+            _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS saved_implication_withdrawals
             saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
             saved_args=("${args[@]}")
             saved_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
-            base_implications=("${implications[@]}")
+            _exec_copy_implications "$implications_name" base_implications
             base_ensures=("${ensures[@]}")
             _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
             status=$?
@@ -1302,12 +1315,14 @@ _exec_eval_node() {
             _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
             _EXEC_MATCHED_PATHS=("${saved_paths[@]}")
             _EXEC_TYPE_DENIAL_MESSAGES=("${saved_type_messages[@]}")
-            implications=("${base_implications[@]}")
+            _exec_copy_implications base_implications "$implications_name"
             ensures=("${base_ensures[@]}")
             denied="$saved_denied"
             filter_count="$saved_filter_count"
             filter_accepted="$saved_filter_accepted"
             _EXEC_PATH_PROPOSED="$saved_path_proposed"
+            _exec_copy_implications saved_implication_additions _EXEC_IMPLICATION_ADDITIONS
+            _exec_copy_implications saved_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
             if (( status == 1 )); then
                 return 0
             fi
@@ -1329,7 +1344,7 @@ _exec_eval_node() {
             ;;
         alternative)
             base_index="$index"
-            base_implications=("${implications[@]}")
+            _exec_copy_implications "$implications_name" base_implications
             base_ensures=("${ensures[@]}")
             saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
             local -a saved_paths=("${_EXEC_MATCHED_PATHS[@]}") selected_paths=()
@@ -1343,14 +1358,18 @@ _exec_eval_node() {
             local any_match=false any_permitted=false selected_index="$base_index" selected_denied=false selected_branch=false
             local selected_filter_count="$base_filter_count" selected_filter_accepted="$base_filter_accepted"
             local ensure_record ensure_position ensure_value insert_position inserted_count=0 already_present
+            local -A outer_implication_additions=() outer_implication_withdrawals=() merged_implication_additions=() merged_implication_withdrawals=()
+            _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS outer_implication_additions
+            _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS outer_implication_withdrawals
             local branch_index_var="_EXEC_ALT_${node}_index" branch_implications_var="_EXEC_ALT_${node}_implications" branch_ensures_var="_EXEC_ALT_${node}_ensures"
             local branch_denied_var="_EXEC_ALT_${node}_denied" branch_filter_count_var="_EXEC_ALT_${node}_filter_count" branch_filter_accepted_var="_EXEC_ALT_${node}_filter_accepted"
             local "$branch_index_var" "$branch_denied_var" "$branch_filter_count_var" "$branch_filter_accepted_var"
-            local -a "$branch_implications_var" "$branch_ensures_var"
+            local -A "$branch_implications_var"
+            local -a "$branch_ensures_var"
             local -n branch_index_ref="$branch_index_var" branch_denied_ref="$branch_denied_var" branch_filter_count_ref="$branch_filter_count_var" branch_filter_accepted_ref="$branch_filter_accepted_var"
             local -n branch_implications_ref="$branch_implications_var" branch_ensures_ref="$branch_ensures_var"
             local -a merged_denial_messages=() selected_output=("${saved_output[@]}") selected_ensures=("${base_ensures[@]}")
-            merged_implications=("${base_implications[@]}")
+            merged_implications=()
             merged_ensures=("${base_ensures[@]}")
             for child in ${child_lists[node]}; do
                 branch_index_ref="$base_index"
@@ -1358,7 +1377,9 @@ _exec_eval_node() {
                 branch_filter_count_ref="$base_filter_count"
                 _EXEC_PATH_PROPOSED="$base_path_proposed"
                 branch_filter_accepted_ref="$base_filter_accepted"
-                branch_implications_ref=("${base_implications[@]}")
+                _exec_copy_implications base_implications "$branch_implications_var"
+                _EXEC_IMPLICATION_ADDITIONS=()
+                _EXEC_IMPLICATION_WITHDRAWALS=()
                 branch_ensures_ref=("${base_ensures[@]}")
                 local -a branch_output=("${saved_output[@]}") branch_denial_messages=()
                 args=("${saved_args[@]}")
@@ -1380,7 +1401,9 @@ _exec_eval_node() {
                     _EXEC_PATH_PROPOSED="$base_path_proposed"
                     filter_count="$base_filter_count"
                     filter_accepted="$base_filter_accepted"
-                    implications=("${base_implications[@]}")
+                    _exec_copy_implications base_implications "$implications_name"
+                    _exec_copy_implications outer_implication_additions _EXEC_IMPLICATION_ADDITIONS
+                    _exec_copy_implications outer_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
                     ensures=("${base_ensures[@]}")
                     return 2
                 fi
@@ -1389,8 +1412,11 @@ _exec_eval_node() {
                     if [[ "$_EXEC_PATH_PROPOSED" == true ]]; then
                         merged_path_proposed=true
                     fi
-                    for item in "${branch_implications_ref[@]}"; do
-                        _exec_add_implication "$item" merged_implications
+                    for item in "${!_EXEC_IMPLICATION_WITHDRAWALS[@]}"; do
+                        merged_implication_withdrawals["$item"]=1
+                    done
+                    for item in "${!_EXEC_IMPLICATION_ADDITIONS[@]}"; do
+                        _exec_merge_implication_value merged_implication_additions "$item" "${_EXEC_IMPLICATION_ADDITIONS[$item]}" || return 2
                     done
                     for item in "${branch_ensures_ref[@]}"; do
                         already_present=false
@@ -1441,7 +1467,9 @@ _exec_eval_node() {
                 denied="$base_denied"
                 filter_count="$base_filter_count"
                 filter_accepted="$base_filter_accepted"
-                implications=("${base_implications[@]}")
+                _exec_copy_implications base_implications "$implications_name"
+                _exec_copy_implications outer_implication_additions _EXEC_IMPLICATION_ADDITIONS
+                _exec_copy_implications outer_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
                 ensures=("${base_ensures[@]}")
                 return 1
             fi
@@ -1465,13 +1493,29 @@ _exec_eval_node() {
                 selected_output=("${selected_output[@]:0:insert_position}" "$ensure_value" "${selected_output[@]:insert_position}")
                 inserted_count=$((inserted_count + 1))
             done
+            _exec_copy_implications base_implications merged_implications
+            for item in "${!merged_implication_withdrawals[@]}"; do
+                unset 'merged_implications[$item]'
+            done
+            for item in "${!merged_implication_additions[@]}"; do
+                _exec_merge_implication_value merged_implications "$item" "${merged_implication_additions[$item]}" || return 2
+            done
+            _exec_copy_implications outer_implication_additions _EXEC_IMPLICATION_ADDITIONS
+            _exec_copy_implications outer_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
+            for item in "${!merged_implication_withdrawals[@]}"; do
+                _EXEC_IMPLICATION_WITHDRAWALS["$item"]=1
+                unset '_EXEC_IMPLICATION_ADDITIONS[$item]'
+            done
+            for item in "${!merged_implication_additions[@]}"; do
+                _exec_merge_implication_value _EXEC_IMPLICATION_ADDITIONS "$item" "${merged_implication_additions[$item]}" || return 2
+            done
             index="$selected_index"
             args=("${selected_args[@]}")
             _EXEC_MATCH_VIRTUAL=("${selected_virtual[@]}")
             _EXEC_MATCHED_OUTPUT=("${selected_output[@]}")
             _EXEC_MATCHED_PATHS=("${selected_paths[@]}")
             _EXEC_PATH_PROPOSED="$merged_path_proposed"
-            implications=("${merged_implications[@]}")
+            _exec_copy_implications merged_implications "$implications_name"
             ensures=("${merged_ensures[@]}")
             filter_count="$selected_filter_count"
             filter_accepted="$selected_filter_accepted"
@@ -1493,13 +1537,21 @@ _exec_eval_node() {
             local repeat_denied="$denied" repeat_filter_count="$filter_count" repeat_filter_accepted="$filter_accepted"
             local repeat_path_proposed="$_EXEC_PATH_PROPOSED"
             local repeat_output_count=${#_EXEC_MATCHED_OUTPUT[@]} repeat_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
-            local -a repeat_implications=("${implications[@]}") repeat_ensures=("${ensures[@]}")
+            local -A repeat_implications=()
+            local -a repeat_ensures=("${ensures[@]}")
+            _exec_copy_implications "$implications_name" repeat_implications
+            _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS repeat_implication_additions
+            _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS repeat_implication_withdrawals
             local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") repeat_paths=("${_EXEC_MATCHED_PATHS[@]}")
             while (( maximum < 0 || repetitions < maximum )); do
                 local before_index="$index" before_denied="$denied" before_filter_count="$filter_count" before_filter_accepted="$filter_accepted"
                 local before_path_proposed="$_EXEC_PATH_PROPOSED"
                 local before_output_count=${#_EXEC_MATCHED_OUTPUT[@]} before_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
-                local -a before_implications=("${implications[@]}") before_ensures=("${ensures[@]}")
+                local -A before_implications=()
+                local -a before_ensures=("${ensures[@]}")
+                _exec_copy_implications "$implications_name" before_implications
+                _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS before_implication_additions
+                _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS before_implication_withdrawals
                 local -a before_args=("${args[@]}") before_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") before_paths=("${_EXEC_MATCHED_PATHS[@]}")
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
                 status=$?
@@ -1516,7 +1568,9 @@ _exec_eval_node() {
                     _EXEC_PATH_PROPOSED="$before_path_proposed"
                     filter_count="$before_filter_count"
                     filter_accepted="$before_filter_accepted"
-                    implications=("${before_implications[@]}")
+                    _exec_copy_implications before_implications "$implications_name"
+                    _exec_copy_implications before_implication_additions _EXEC_IMPLICATION_ADDITIONS
+                    _exec_copy_implications before_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
                     ensures=("${before_ensures[@]}")
                     _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:before_output_count}")
                     _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:before_denial_count}")
@@ -1525,7 +1579,9 @@ _exec_eval_node() {
                         denied="$repeat_denied"
                         filter_count="$repeat_filter_count"
                         filter_accepted="$repeat_filter_accepted"
-                        implications=("${repeat_implications[@]}")
+                        _exec_copy_implications repeat_implications "$implications_name"
+                        _exec_copy_implications repeat_implication_additions _EXEC_IMPLICATION_ADDITIONS
+                        _exec_copy_implications repeat_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
                         ensures=("${repeat_ensures[@]}")
                         args=("${repeat_args[@]}")
                         _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
@@ -1547,7 +1603,9 @@ _exec_eval_node() {
                 denied="$repeat_denied"
                 filter_count="$repeat_filter_count"
                 filter_accepted="$repeat_filter_accepted"
-                implications=("${repeat_implications[@]}")
+                _exec_copy_implications repeat_implications "$implications_name"
+                _exec_copy_implications repeat_implication_additions _EXEC_IMPLICATION_ADDITIONS
+                _exec_copy_implications repeat_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
                 ensures=("${repeat_ensures[@]}")
                 args=("${repeat_args[@]}")
                 _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
@@ -1686,8 +1744,9 @@ _exec_rule_matches() {
     local types_name="_EXEC_RULE_AST_TYPES_${rule_index}" values_name="_EXEC_RULE_AST_VALUES_${rule_index}"
     local children_name="_EXEC_RULE_AST_CHILDREN_${rule_index}" minima_name="_EXEC_RULE_AST_MINIMA_${rule_index}" maxima_name="_EXEC_RULE_AST_MAXIMA_${rule_index}"
     local -a argv=("$command" "$@")
-    local argument_index=0 ast_root="${_EXEC_RULE_ROOTS[rule_index]}" status item minimum=1 arg_slot
-    local -a prior_denials=() active_implications=(F1 Pl Pr H) active_ensures=()
+    local argument_index=0 ast_root="${_EXEC_RULE_ROOTS[rule_index]}" status minimum=1 arg_slot
+    local -a prior_denials=() active_ensures=()
+    local -A active_implications=([F]=1 [R]=r [H]=1)
     local denied_by_type=false path_filter_count=0 path_filter_accepted=0
     prior_denials=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
     _EXEC_TYPE_DENIAL_MESSAGES=()
@@ -1702,8 +1761,12 @@ _exec_rule_matches() {
     filter_accepted=0
     _EXEC_PARSE_DETAIL=""
     _EXEC_PATH_PROPOSED=false
+    _EXEC_IMPLICATION_ADDITIONS=()
+    _EXEC_IMPLICATION_WITHDRAWALS=()
+    _EXEC_TRACK_IMPLICATION_CHANGES=true
     _exec_eval_node "$ast_root" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" argv argument_index active_implications active_ensures denied_by_type path_filter_count path_filter_accepted
     status=$?
+    _EXEC_TRACK_IMPLICATION_CHANGES=false
     if (( status != 0 )); then
         if (( status == 2 )); then
             _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}" "${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
@@ -1716,11 +1779,8 @@ _exec_rule_matches() {
         _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
         return 1
     fi
-    if item="$(_exec_implication_value F active_implications)"; then
-        minimum="${item#F}"
-        if [[ -z "$minimum" ]]; then
-            minimum=1
-        fi
+    if [[ -v active_implications[F] ]]; then
+        minimum="${active_implications[F]}"
     fi
     if (( path_filter_count > 0 && path_filter_accepted < minimum )); then
         denied_by_type=true

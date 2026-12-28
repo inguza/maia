@@ -32,7 +32,7 @@ used.
 $			end of token list
 ...			one or more characters
 .			one character
-str			a string of characters (not space or control character, but * and ? is allowed)
+str			a string of characters
 a			a token or group [ implementation node: group not ready ]
 '...'			... is a literal string
 ......			something (first ...) followed by something else (second ...) and there must be no space in
@@ -51,7 +51,7 @@ a			a token or group [ implementation node: group not ready ]
 ... '&' ...		and (order within a group does not matter)
 ... ...			and (order matters, first ... must precede directly before second ...)
 '-'.   			match short option token literaly
-'--'str			match long option token using glob [ impl note: probably just exact match so far ]
+'--'str			match long option token literaly
 '~e' a			ensure, meaning that if ... does not match a token, ... is injected to the command,
     			if matched it is accepted. This mean that ... should be a literal string not a regexp or
 			glob pattern.
@@ -60,8 +60,7 @@ a			a token or group [ implementation node: group not ready ]
 '!' a			not
 '/' ... '/'		match whole token using regexp
 '<' ... '>'		match something of a type
-a '=>' k		if a match that implies k
-a '=>' '!' k		if a match that no longer implies k (implication withdrawn) [ impl note: not ready ]
+a '=>' K		if a match that implies K (several letters can be specified) or ! K or a combination
 '[' ... ']...'     	the optional group repeated zero or more times
 '{' ... '}...'		the group repeated one or more times
 a'...'			repeated one or more times [implementation note done, also with groups ]
@@ -119,12 +118,9 @@ Types are used to describe the functionality.
 'operand'		an argument not starting with '-' if implication O is not set, if set it is any argument
 'path'			a path where the implication defines the type of operation that may apply
 'path:list'		path for listing (content of a directory or metadata for a file), local to this type
-			[implementation note: handled as :read]
 'path:read'		path for reading only, the read implication is local to this type
 'path:write'		path for reading or writing, the write implication is local to this type
-			[implementation note: handled as :read]
 'path:append'		path only for writing, the append implication is local to this type
-			[implementation note: handled as :read]
 ```
 
 Note that none of the option types match the literal `-` character.
@@ -133,11 +129,11 @@ The ':' character has no special meaning.
 
 The built in types are defined by a function named maia_command_type_$name and it takes the following arguments:
 - one token string
-- the effective implications (argument list)
+- the effective implication
 
 The following implications are filtered out since they steer the framework and not the type handlers:
 - H
-- F*
+- F
 - S
 
 The ':' character is replaced with _ before the function is called.
@@ -170,30 +166,42 @@ somecommand { --file | --url }
 
 ## Implications
 
-Implications is a way to steer further processing.
+Multiple implication specifications can be done at the same time, for example !RRl means that the default read
+implication is removed and the specified as list.
+
+Implications is a way to steer further processing. Implication consist of a first letter indication the type
+of implication, and for some a second letter defining the value. For implications that only have one letter the
+value is true or false.
 
 Built in implications
 'H'			within a group multiple short options are allowed as a group
 			-x | -y | -z matches -xyz, -xzy, -x -yz, ... and so on in ony order
 'O'			argument starting with dash treated as operand
-'R'[d]			path can be traversed to a depth of d, d is optional and defaults to infinite
-'Pl'			path can be listed
-'Pr'			data can be read from a path
-'Pw'			data can be written to a paths
-'Pa'			data can be appended to a path
+'T'[d]			path can be traversed to a depth of d, d is optional and defaults to infinite
+'Rl'			path can be listed
+'Rr'			data can be read from a path
+'Ww'			data can be written to a paths
+'Wa'			data can be appended to a path
 'F'd			a not permitted path operand just remove that path operand if at least d are allowed
 'S'			a not permitted path operand deny the whole command 
 ```
 
+### Cumulative orders
+
 Implications are cumulative. An implication becomes effective from the token matched by its expression and remains
 effective until explicitly withdrawn or the current group ends.
+The cumulative order is individual for each implication.
+
+* All (H, O and S) that can take only a true/false value the order is false => true
+* For `T` and `F` a higher d value wins.
+* For `R` r win over l
+* For `W` w win over a
 
 ### Default implications
 
-- `F1`
-- `Pl`
-- `Pr`
-- `H`
+- `F` = 1
+- `R` = r
+- `H` = true
 
 ## Special handling
 
@@ -253,19 +261,19 @@ filecommand append <options> <path:append>
 The `recursivereader` can traverse directories
 
 ```text
-recursivereader => R [ <options> ] <path:read>...
+recursivereader => T [ <options> ] <path:read>...
 ```
 
-It can also be defined like this
+It can also be defined like this (since read is default)
 
 ```text
-recursivereader => RPr [ <options> ] <path>...
+recursivereader => T [ <options> ] <path>...
 ```
 
 A command can change semantic depending on the option
 
 ```text
-sed => Pr [ -i => Pw | <option> ] [path]...
+sed [ -i => Ww | <option> ] [path]...
 ```
 
 A command can also change meaning depending on the number of arguments. In this case strict mode is important so the
@@ -279,7 +287,7 @@ In both above cases it can be useful to separate it to two different command def
 
 ```text
 sed [ ! -i & <option> ] [path:read]... :define util-sed
-sed => Pr [ -i => Pw | <option> ] [path]... :define util-sed:write
+sed [ -i => Ww | <option> ] [path]... :define util-sed:write
 uniq [ <option> ]... :define util-uniq
 uniq [ <option> ]... <file:read> :define util-uniq
 uniq => S [ <option> ]... <file:read> <file:write> :define util-uniq:write
@@ -289,5 +297,5 @@ Assuming something, here . is assumed to be part of the command line string, eve
 The `<path:read>` then consumes the virtual . and finds the end of string.
 
 ```text
-grep => R -R [--] <operand> ~a . <path:read>
+grep => T -R [--] <operand> ~a . <path:read>
 ```

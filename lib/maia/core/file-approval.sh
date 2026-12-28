@@ -22,19 +22,24 @@ approval_file_decision() {
 
     local operation="$1"
     shift
-    local rules_file rule pattern rule_action path path_decision decision active_entry
-    rules_file="$(file_for_scope session file-approval.txt)"
-    decision=allow
+    local pattern rule_action path active_entry
+    local rules_file="$(file_for_scope session file-approval.txt)"
+    local decision=allow
     local matched_grant matched_propose
     for path in "$@"; do
-        path_decision=""
+        local path_decision=""
         matched_grant=false
         matched_propose=false
         if [[ "$operation" == list ]]; then
             if approval_file_list_path_is_denied "$path"; then
                 path_decision=deny
             fi
+        elif [[ "$operation" == read ]]; then
+            if approval_file_read_path_is_denied "$path"; then
+                path_decision=deny
+            fi
         elif [[ -n "$rules_file" && -f "$rules_file" ]]; then
+	    local rule
             while IFS= read -r rule || [[ -n "$rule" ]]; do
                 approval_rule_parse_line "$rule" active_entry || continue
                 approval_rule_split_suffix "$active_entry" pattern rule_action || continue
@@ -47,19 +52,30 @@ approval_file_decision() {
                         ;;
                     readonly)
                         case "$operation" in
-                            read|list) ;;
-                            *) path_decision=deny; break ;;
+                            read|list)
+				:
+				;;
+                            *)
+				path_decision=deny
+				break
+				;;
                         esac
                         ;;
                     propose)
                         case "$operation" in
-                            read|list) ;;
-                            *) matched_propose=true ;;
+                            read|list)
+				:
+				;;
+                            *)
+				matched_propose=true
+				;;
                         esac
                         ;;
                     *)
                         case "$operation" in
-                            read|list) ;;
+                            read|list)
+				:
+				;;
                             *)
                                 if approval_effect_allows file "$rule_action" "$operation"; then
                                     matched_grant=true
@@ -72,7 +88,9 @@ approval_file_decision() {
         fi
         if [[ -z "$path_decision" ]]; then
             case "$operation" in
-                read|list) path_decision=allow ;;
+                read|list)
+		    path_decision=allow
+		    ;;
                 *)
                     if [[ "$matched_propose" == true ]]; then
                         path_decision=propose
@@ -115,6 +133,32 @@ approval_file_list_path_is_denied() {
     fi
     current="${path%/}"
     [[ -n "$current" ]] || current=.
+    while :; do
+        if approval_file_path_is_denied "$current"; then
+            return 0
+        fi
+        [[ "$current" != . && "$current" != / ]] || break
+        case "$current" in
+            */*) current="${current%/*}"; [[ -n "$current" ]] || current=/ ;;
+            *) current=. ;;
+        esac
+    done
+    return 1
+}
+
+# Reading file content requires being able to reach the file through its
+# parent directories, as well as being allowed to read the file itself. A deny
+# on the file controls its content; a deny on an ancestor directory controls
+# access to entries beneath that directory. This makes read at least as
+# restrictive as list without repeating the list check in the matcher.
+approval_file_read_path_is_denied() {
+    local path="$1" current
+    if approval_file_path_is_denied "$path"; then
+        return 0
+    fi
+    current="${path%/*}"
+    [[ "$current" != "$path" ]] || current=.
+    [[ -n "$current" ]] || current=/
     while :; do
         if approval_file_path_is_denied "$current"; then
             return 0
