@@ -14,7 +14,8 @@
 _EXEC_APPROVAL_RULES_LOADED=false
 _EXEC_APPROVAL_RULES_COMMAND=""
 declare -a _EXEC_RULE_BODIES=() _EXEC_RULE_POLICIES=() _EXEC_RULE_ROOTS=()
-declare -a _EXEC_EXPANDED_PATHS=() _EXEC_TYPE_DENIAL_MESSAGES=() _EXEC_MATCH_VIRTUAL=()
+declare -a _EXEC_EXPANDED_PATHS=() _EXEC_TYPE_DENIAL_MESSAGES=() _EXEC_MATCH_VIRTUAL=() _EXEC_MATCHED_PATHS=()
+declare -gA _EXEC_FILE_DECISION_CACHE=() _EXEC_FILE_DECISION_MESSAGES_CACHE=()
 _EXEC_EXPANDED_FILTERED_COUNT=0
 _EXEC_PATH_PROPOSED=false
 _EXEC_PARSE_DETAIL=""
@@ -419,11 +420,11 @@ _exec_type_matches() {
     done
     function_name="maia_command_type_${type_name//:/_}"
     if message="$("$function_name" "$token" "${effective_implications[@]}" 2>&1 >/dev/null)"; then
-        return 0
+        status=0
     else
         status=$?
     fi
-    if (( status == 2 )) && [[ -n "$message" ]]; then
+    if [[ -n "$message" ]]; then
         _EXEC_TYPE_DENIAL_MESSAGES+=("$message")
     fi
     return "$status"
@@ -539,79 +540,104 @@ _exec_emit_atom() {
     local denied_name="$5" filter_count_name="$6" filter_accepted_name="$7" emit_output="${8:-true}"
     local -n output="$output_name" implications="$implications_name"
     local -n denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
-    local mode=none recursive=nonrecursive item status filtered=0 minimum=0 operation file_decision path
+    local mode=none recursive=nonrecursive item status filtered=0 minimum=0 operation requested_operation file_decision path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status
     local -a file_operations=(read)
     if [[ "$type_name" == path || "$type_name" == path:* ]]; then
         if item="$(_exec_implication_value R "$implications_name")"; then
             recursive="${item#R}"
-            if [[ -z "$recursive" ]]; then
-                recursive=unlimited
-            fi
+            if [[ -z "$recursive" ]]; then recursive=unlimited; fi
         fi
         if _exec_implication_value S "$implications_name" >/dev/null 2>&1; then
             mode=strict
         elif item="$(_exec_implication_value F "$implications_name")"; then
             mode=filter
             minimum="${item#F}"
-            if [[ -z "$minimum" ]]; then
-                minimum=1
-            fi
+            if [[ -z "$minimum" ]]; then minimum=1; fi
         fi
-        if _exec_expand_path_operand "$token" "$recursive" "$mode" true; then
+        message_file="$(mktemp)" || return 2
+        if _exec_expand_path_operand "$token" "$recursive" "$mode" true 2>"$message_file"; then
+            status=0
+        else
+            status=$?
+        fi
+        captured_message="$(<"$message_file")"
+        rm -f -- "$message_file"
+        if [[ -n "$captured_message" ]]; then
+            _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
+        fi
+        if (( status == 0 )); then
             filtered="${_EXEC_EXPANDED_FILTERED_COUNT:-0}"
-            filter_count=$((filter_count + filtered))
-            filter_accepted=$((filter_accepted + ${#_EXEC_EXPANDED_PATHS[@]}))
             for item in "${implications[@]}"; do
                 case "$item" in
-                    Pw)
-                        file_operations+=(write)
-                        ;;
-                    Pa)
-                        file_operations+=(append)
-                        ;;
+                    Pw) file_operations+=(write) ;;
+                    Pa) file_operations+=(append) ;;
                 esac
             done
             for path in "${_EXEC_EXPANDED_PATHS[@]}"; do
-                for operation in "${file_operations[@]}"; do
-                    case "$operation" in
-                        write)
-                            if [[ -e "$path" || -L "$path" ]]; then
-                                operation=change
-                            else
-                                operation=create
-                            fi
-                            ;;
-                    esac
-                    if ! file_decision="$(approval_file_decision "$operation" "$path")"; then
-                        return 2
+                path_allowed=true
+                for requested_operation in "${file_operations[@]}"; do
+                    operation="$requested_operation"
+                    if [[ "$operation" == write ]]; then
+                        if [[ -e "$path" || -L "$path" ]]; then operation=change; else operation=create; fi
+                    fi
+                    cache_key="$operation"$'\034'"$path"
+                    if [[ ${_EXEC_FILE_DECISION_CACHE[$cache_key]+present} ]]; then
+                        file_decision="${_EXEC_FILE_DECISION_CACHE[$cache_key]}"
+                        captured_message="${_EXEC_FILE_DECISION_MESSAGES_CACHE[$cache_key]}"
+                    else
+                        message_file="$(mktemp)" || return 2
+                        if file_decision="$(approval_file_decision "$operation" "$path" 2>"$message_file")"; then
+                            check_status=0
+                        else
+                            check_status=$?
+                        fi
+                        captured_message="$(<"$message_file")"
+                        rm -f -- "$message_file"
+                        _EXEC_FILE_DECISION_CACHE[$cache_key]="$file_decision"
+                        _EXEC_FILE_DECISION_MESSAGES_CACHE[$cache_key]="$captured_message"
+                        if (( check_status != 0 )); then
+                            [[ -n "$captured_message" ]] && _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
+                            return 2
+                        fi
+                    fi
+                    if [[ -n "$captured_message" ]]; then
+                        _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
                     fi
                     case "$file_decision" in
                         allow) ;;
                         propose) _EXEC_PATH_PROPOSED=true ;;
-                        deny) denied=true ;;
+                        deny)
+                            if [[ "$mode" == filter ]]; then
+                                path_allowed=false
+                                _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Access to $path is denied.")
+                            else
+                                denied=true
+                                _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Access to $path is denied.")
+                            fi
+                            ;;
                         *) return 2 ;;
                     esac
                 done
+                if [[ "$path_allowed" == true ]]; then
+                    _EXEC_MATCHED_PATHS+=("$path")
+                    accepted=$((accepted + 1))
+                    if [[ "$emit_output" == true ]]; then output+=("$path"); fi
+                else
+                    rejected=$((rejected + 1))
+                fi
             done
-            if [[ "$emit_output" == true ]]; then
-                output+=("${_EXEC_EXPANDED_PATHS[@]}")
-            fi
+            filter_count=$((filter_count + filtered + rejected))
+            filter_accepted=$((filter_accepted + accepted))
             return 0
         else
-            status=$?
             case "$status" in
                 1) return 1 ;;
                 2) return 2 ;;
-                3)
-                    denied=true
-                    return 0
-                    ;;
+                3) denied=true; return 0 ;;
             esac
         fi
     fi
-    if [[ "$emit_output" == true ]]; then
-        output+=("$token")
-    fi
+    if [[ "$emit_output" == true ]]; then output+=("$token"); fi
     return 0
 }
 
@@ -1117,7 +1143,8 @@ _exec_eval_node() {
         negate)
             child="${child_lists[node]}"
             base_index="$index"
-            local saved_path_proposed="$_EXEC_PATH_PROPOSED"
+            local saved_path_proposed="$_EXEC_PATH_PROPOSED" saved_denied="$denied" saved_filter_count="$filter_count" saved_filter_accepted="$filter_accepted"
+            local -a saved_type_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}") saved_paths=("${_EXEC_MATCHED_PATHS[@]}") probe_messages=()
             saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
             saved_args=("${args[@]}")
             saved_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
@@ -1125,17 +1152,26 @@ _exec_eval_node() {
             base_ensures=("${ensures[@]}")
             _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
             status=$?
+            if (( status == 2 )); then
+                probe_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:${#saved_type_messages[@]}}")
+            fi
             index="$base_index"
             args=("${saved_args[@]}")
             _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
             _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
+            _EXEC_MATCHED_PATHS=("${saved_paths[@]}")
+            _EXEC_TYPE_DENIAL_MESSAGES=("${saved_type_messages[@]}")
             implications=("${base_implications[@]}")
             ensures=("${base_ensures[@]}")
+            denied="$saved_denied"
+            filter_count="$saved_filter_count"
+            filter_accepted="$saved_filter_accepted"
             _EXEC_PATH_PROPOSED="$saved_path_proposed"
             if (( status == 1 )); then
                 return 0
             fi
             if (( status == 2 )); then
+                _EXEC_TYPE_DENIAL_MESSAGES+=("${probe_messages[@]}")
                 return 2
             fi
             return 1
@@ -1155,6 +1191,7 @@ _exec_eval_node() {
             base_implications=("${implications[@]}")
             base_ensures=("${ensures[@]}")
             saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+            local -a saved_paths=("${_EXEC_MATCHED_PATHS[@]}") selected_paths=()
             saved_args=("${args[@]}")
             saved_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
             selected_args=()
@@ -1186,14 +1223,17 @@ _exec_eval_node() {
                 args=("${saved_args[@]}")
                 _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
                 _EXEC_MATCHED_OUTPUT=("${branch_output[@]}")
+                _EXEC_MATCHED_PATHS=("${saved_paths[@]}")
                 _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$branch_index_var" "$branch_implications_var" "$branch_ensures_var" "$branch_denied_var" "$branch_filter_count_var" "$branch_filter_accepted_var"
                 status=$?
                 if (( status == 2 )); then
+                    local -a failed_branch_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:base_denial_count}")
                     _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
+                    _EXEC_MATCHED_PATHS=("${saved_paths[@]}")
                     args=("${saved_args[@]}")
                     _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
-                    _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
+                    _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}" "${failed_branch_messages[@]}")
                     index="$base_index"
                     denied="$base_denied"
                     _EXEC_PATH_PROPOSED="$base_path_proposed"
@@ -1226,6 +1266,7 @@ _exec_eval_node() {
                         if [[ "$any_permitted" != true || "$branch_index_ref" -gt "$selected_index" ]]; then
                             selected_index="$branch_index_ref"
                             selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+                            selected_paths=("${_EXEC_MATCHED_PATHS[@]}")
                             selected_ensures=("${branch_ensures_ref[@]}")
                             selected_args=("${args[@]}")
                             selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
@@ -1250,6 +1291,7 @@ _exec_eval_node() {
             done
             if [[ "$any_match" != true ]]; then
                 _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
+                _EXEC_MATCHED_PATHS=("${saved_paths[@]}")
                 args=("${saved_args[@]}")
                 _EXEC_MATCH_VIRTUAL=("${saved_virtual[@]}")
                 _EXEC_PATH_PROPOSED="$base_path_proposed"
@@ -1286,6 +1328,7 @@ _exec_eval_node() {
             args=("${selected_args[@]}")
             _EXEC_MATCH_VIRTUAL=("${selected_virtual[@]}")
             _EXEC_MATCHED_OUTPUT=("${selected_output[@]}")
+            _EXEC_MATCHED_PATHS=("${selected_paths[@]}")
             _EXEC_PATH_PROPOSED="$merged_path_proposed"
             implications=("${merged_implications[@]}")
             ensures=("${merged_ensures[@]}")
@@ -1310,19 +1353,24 @@ _exec_eval_node() {
             local repeat_path_proposed="$_EXEC_PATH_PROPOSED"
             local repeat_output_count=${#_EXEC_MATCHED_OUTPUT[@]} repeat_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
             local -a repeat_implications=("${implications[@]}") repeat_ensures=("${ensures[@]}")
-            local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+            local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") repeat_paths=("${_EXEC_MATCHED_PATHS[@]}")
             while (( maximum < 0 || repetitions < maximum )); do
                 local before_index="$index" before_denied="$denied" before_filter_count="$filter_count" before_filter_accepted="$filter_accepted"
                 local before_path_proposed="$_EXEC_PATH_PROPOSED"
                 local before_output_count=${#_EXEC_MATCHED_OUTPUT[@]} before_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
                 local -a before_implications=("${implications[@]}") before_ensures=("${ensures[@]}")
-                local -a before_args=("${args[@]}") before_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+                local -a before_args=("${args[@]}") before_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") before_paths=("${_EXEC_MATCHED_PATHS[@]}")
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
                 status=$?
                 if (( status != 0 )); then
+                    local -a failed_repeat_messages=()
+                    if (( status == 2 )); then
+                        failed_repeat_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:before_denial_count}")
+                    fi
                     index="$before_index"
                     args=("${before_args[@]}")
                     _EXEC_MATCH_VIRTUAL=("${before_virtual[@]}")
+                    _EXEC_MATCHED_PATHS=("${before_paths[@]}")
                     denied="$before_denied"
                     _EXEC_PATH_PROPOSED="$before_path_proposed"
                     filter_count="$before_filter_count"
@@ -1333,8 +1381,17 @@ _exec_eval_node() {
                     _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:before_denial_count}")
                     if (( status == 2 )); then
                         index="$start_index"
+                        denied="$repeat_denied"
+                        filter_count="$repeat_filter_count"
+                        filter_accepted="$repeat_filter_accepted"
+                        implications=("${repeat_implications[@]}")
+                        ensures=("${repeat_ensures[@]}")
                         args=("${repeat_args[@]}")
                         _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
+                        _EXEC_MATCHED_PATHS=("${repeat_paths[@]}")
+                        _EXEC_PATH_PROPOSED="$repeat_path_proposed"
+                        _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:repeat_output_count}")
+                        _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:repeat_denial_count}" "${failed_repeat_messages[@]}")
                         return 2
                     fi
                     break
@@ -1353,6 +1410,7 @@ _exec_eval_node() {
                 ensures=("${repeat_ensures[@]}")
                 args=("${repeat_args[@]}")
                 _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
+                _EXEC_MATCHED_PATHS=("${repeat_paths[@]}")
                 _EXEC_PATH_PROPOSED="$repeat_path_proposed"
                 _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:repeat_output_count}")
                 _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:repeat_denial_count}")
@@ -1493,6 +1551,7 @@ _exec_rule_matches() {
     prior_denials=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
     _EXEC_TYPE_DENIAL_MESSAGES=()
     _EXEC_MATCHED_OUTPUT=()
+    _EXEC_MATCHED_PATHS=()
     _EXEC_MATCH_VIRTUAL=()
     for ((arg_slot=0; arg_slot<${#argv[@]}; arg_slot++)); do
         _EXEC_MATCH_VIRTUAL+=(false)
@@ -1505,7 +1564,11 @@ _exec_rule_matches() {
     _exec_eval_node "$ast_root" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" argv argument_index active_implications active_ensures denied_by_type path_filter_count path_filter_accepted
     status=$?
     if (( status != 0 )); then
-        _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
+        if (( status == 2 )); then
+            _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}" "${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
+        else
+            _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
+        fi
         return "$status"
     fi
     if (( argument_index != ${#argv[@]} )); then
@@ -1522,14 +1585,13 @@ _exec_rule_matches() {
         denied=true
     fi
     path_denied="$denied"
-    if [[ "$denied" == true ]]; then
-        _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}" "${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
-        return 3
-    fi
-    _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}")
     # The executable name is matched but is not returned as an argument.
     if ((${#_EXEC_MATCHED_OUTPUT[@]} > 0)); then
         _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:1}")
+    fi
+    _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}" "${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
+    if [[ "$denied" == true ]]; then
+        return 3
     fi
     if [[ "$_EXEC_PATH_PROPOSED" == true ]]; then
         return 5
@@ -1538,8 +1600,9 @@ _exec_rule_matches() {
 }
 
 # Resolve execution approval rules in file order. A matching :deny or :propose
-# rule is terminal; :exec rules contribute votes that are combined after the
-# scan. Matcher status 5 denotes a fully matching rule whose file-policy check
+# rule is terminal. Matching :exec rules are aggregated after the scan; path
+# lists from their permitted results must agree or the result is propose.
+# Matcher status 5 denotes a fully matching rule whose file-policy check
 # produced propose.
 exec_approval_decision() {
     local decision_name="$1" args_name="$2"
@@ -1547,11 +1610,15 @@ exec_approval_decision() {
     decision_ref=propose
     args_ref=()
     _EXEC_TYPE_DENIAL_MESSAGES=()
+    _EXEC_FILE_DECISION_CACHE=()
+    _EXEC_FILE_DECISION_MESSAGES_CACHE=()
     shift 2
     (($# > 0)) || return 0
-    local command="$1" rule_index status policy rule_suffix rule_text candidate_path_denied=false
-    local exec_allow=false exec_deny=false exec_propose=false exec_matched=false terminal_matched=false
-    local -a call_args=() allowed_args=() exec_denial_messages=() candidate_denial_messages=()
+    local command="$1" rule_index status policy rule_suffix rule_text candidate_path_denied=false message
+    local exec_allow=false exec_deny=false exec_propose=false exec_matched=false exec_selected=false terminal_matched=false
+    local paths_baseline_set=false paths_disagree=false path_index
+    local -a call_args=() selected_exec_args=() selected_exec_paths=() selected_exec_messages=() candidate_messages=() candidate_paths=()
+    local -a paths_baseline=()
     shift
     call_args=("$@")
     _exec_load_approval_rules "$command" || return 2
@@ -1562,7 +1629,7 @@ exec_approval_decision() {
         _EXEC_TYPE_DENIAL_MESSAGES=()
         _exec_rule_matches "$rule_index" "$command" candidate_path_denied candidate_filter_count candidate_filter_accepted "${call_args[@]}"
         status=$?
-        candidate_denial_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
+        candidate_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
         if (( status == 4 )); then
             case "$policy" in
                 allow) rule_suffix=exec ;;
@@ -1573,9 +1640,10 @@ exec_approval_decision() {
             printf '[WARNING] Skipping invalid execution approval rule (%s): %s\n' "$_EXEC_PARSE_DETAIL" "$rule_text" >&2
             continue
         elif (( status == 2 )); then
-            # A checker error is not a mismatch and must not be bypassed by a
-            # later, potentially more permissive rule.
-            _EXEC_TYPE_DENIAL_MESSAGES=()
+            # A checker error aborts the decision; its captured message is
+            # relevant even though no rule can be selected.
+            _EXEC_TYPE_DENIAL_MESSAGES=("${candidate_messages[@]}")
+            for message in "${_EXEC_TYPE_DENIAL_MESSAGES[@]}"; do printf '%s\n' "$message" >&2; done
             return 2
         elif (( status == 1 )); then
             continue
@@ -1583,83 +1651,84 @@ exec_approval_decision() {
 
         case "$policy" in
             deny)
-                # A matching deny is terminal, whether its path checks passed
-                # or matched a path that the checker explicitly denied.
                 terminal_matched=true
                 decision_ref=deny
-                _EXEC_TYPE_DENIAL_MESSAGES=("${candidate_denial_messages[@]}")
+                _EXEC_TYPE_DENIAL_MESSAGES=("${candidate_messages[@]}")
                 ;;
             propose)
                 terminal_matched=true
                 if (( status == 3 )); then
-                    # A proposal rule that encounters a denied path is a hard
-                    # denial, and terminates rule evaluation.
+                    # A denied path in a :propose rule is a hard denial.
                     decision_ref=deny
-                    _EXEC_TYPE_DENIAL_MESSAGES=("${candidate_denial_messages[@]}")
                 else
                     decision_ref=propose
-                    _EXEC_TYPE_DENIAL_MESSAGES=()
+                    args_ref=("${_EXEC_MATCHED_OUTPUT[@]}")
                 fi
+                _EXEC_TYPE_DENIAL_MESSAGES=("${candidate_messages[@]}")
                 ;;
             allow)
                 exec_matched=true
+                if [[ "$exec_selected" != true ]]; then
+                    selected_exec_args=("${_EXEC_MATCHED_OUTPUT[@]}")
+                    selected_exec_paths=("${_EXEC_MATCHED_PATHS[@]}")
+                    selected_exec_messages=("${candidate_messages[@]}")
+                    exec_selected=true
+                fi
                 case "$status" in
                     0)
-                        if [[ "$exec_allow" != true ]]; then
-                            allowed_args=("${_EXEC_MATCHED_OUTPUT[@]}")
-                        fi
                         exec_allow=true
+                        candidate_paths=("${_EXEC_MATCHED_PATHS[@]}")
+                        if [[ "$paths_baseline_set" != true ]]; then
+                            paths_baseline=("${candidate_paths[@]}")
+                            paths_baseline_set=true
+                        elif ((${#candidate_paths[@]} != ${#paths_baseline[@]})); then
+                            paths_disagree=true
+                        else
+                            for ((path_index=0; path_index<${#paths_baseline[@]}; path_index++)); do
+                                if [[ "${candidate_paths[path_index]}" != "${paths_baseline[path_index]}" ]]; then
+                                    paths_disagree=true
+                                    break
+                                fi
+                            done
+                        fi
                         ;;
-                    3)
-                        exec_deny=true
-                        exec_denial_messages+=("${candidate_denial_messages[@]}")
-                        ;;
-                    5)
-                        exec_propose=true
-                        ;;
+                    3) exec_deny=true ;;
+                    5) exec_propose=true ;;
                 esac
                 continue
                 ;;
         esac
-        # :deny and :propose matches above are terminal.
         break
     done
 
     if [[ "$terminal_matched" == true ]]; then
-        if [[ "$decision_ref" == deny ]]; then
-            local type_denial_message
-            for type_denial_message in "${_EXEC_TYPE_DENIAL_MESSAGES[@]}"; do
-                printf '%s\n' "$type_denial_message" >&2
-            done
-        fi
+        for message in "${_EXEC_TYPE_DENIAL_MESSAGES[@]}"; do printf '%s\n' "$message" >&2; done
         return 0
     fi
 
-    if [[ "$exec_allow" == true && "$exec_deny" != true && "$exec_propose" != true ]]; then
-        decision_ref=allow
-        args_ref=("${allowed_args[@]}")
-    elif [[ "$exec_deny" == true && "$exec_allow" != true && "$exec_propose" != true ]]; then
-        decision_ref=deny
-        _EXEC_TYPE_DENIAL_MESSAGES=("${exec_denial_messages[@]}")
-    elif [[ "$exec_matched" == true ]]; then
-        # Conflicting allow/deny votes, or matching :exec rules that all
-        # propose, leave the decision to the user.
-        decision_ref=propose
-        _EXEC_TYPE_DENIAL_MESSAGES=("${exec_denial_messages[@]}")
-    else
-        policy="$(get_setting default_exec_policy)"
-        case "$policy" in
-            allow|propose|deny) decision_ref="$policy" ;;
-            *) decision_ref=propose ;;
-        esac
-        if [[ "$decision_ref" == allow ]]; then args_ref=("${call_args[@]}"); fi
+    if [[ "$exec_matched" == true ]]; then
+        _EXEC_TYPE_DENIAL_MESSAGES=("${selected_exec_messages[@]}")
+        args_ref=("${selected_exec_args[@]}")
+        if [[ "$exec_deny" == true && "$exec_allow" != true && "$exec_propose" != true ]]; then
+            decision_ref=deny
+        elif [[ "$exec_allow" == true && "$exec_deny" != true && "$exec_propose" != true && "$paths_disagree" != true ]]; then
+            decision_ref=allow
+        else
+            # Disagreeing allow/deny/propose votes, or differing accepted path
+            # lists, require the user to decide. The first matching :exec rule
+            # supplies the representative command and its messages.
+            decision_ref=propose
+        fi
+        for message in "${_EXEC_TYPE_DENIAL_MESSAGES[@]}"; do printf '%s\n' "$message" >&2; done
+        return 0
     fi
-    if [[ "$decision_ref" == deny || ( "$decision_ref" == propose && "$exec_matched" == true ) ]]; then
-        local type_denial_message
-        for type_denial_message in "${_EXEC_TYPE_DENIAL_MESSAGES[@]}"; do
-            printf '%s\n' "$type_denial_message" >&2
-        done
-    fi
+
+    policy="$(get_setting default_exec_policy)"
+    case "$policy" in
+        allow|propose|deny) decision_ref="$policy" ;;
+        *) decision_ref=propose ;;
+    esac
+    if [[ "$decision_ref" == allow ]]; then args_ref=("${call_args[@]}"); fi
     return 0
 }
 

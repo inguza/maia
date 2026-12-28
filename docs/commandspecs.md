@@ -97,6 +97,9 @@ The matching is done in the following order:
 3. All matching `:exec` rules are considered together and is evalulated as foolows.
   - All allow -> allow
   - All deny -> deny
+  - For the partial deny case (filter mode and a few of the path arguments are denied), then
+    the path lists are compared. If they do not agree, then propose, else use the list
+    they agree on and the first that matched wins.
   - Else -> propose
 4. If ther eare no matching rules the default is to propose.
 
@@ -288,8 +291,3 @@ The `<path:read>` then consumes the virtual . and finds the end of string.
 ```text
 grep => R -R [--] <operand> ~a . <path:read>
 ```
-
-
-## Missing functionality in the spec
-
-Able to declare that if a rule match but is denied or marked as propose, it shall not check the rest.
