@@ -26,7 +26,7 @@ echo "Working in $XMAIA_HOME"
 $MAIA workspace create --path "$XMAIA_HOME" default > /dev/null 2>&1
 $MAIA session create --workspace default default > /dev/null 2>&1
 # Allow all tools and skills
-$MAIA tool replace "*" > /dev/null 2>&1
+$MAIA tool replace "*" "shell-exec:limited-exec" > /dev/null 2>&1
 $MAIA skill replace "file" "session"
 touch "$XMAIA_HOME/file-to-see.txt"
 # Environment setup for tool running
