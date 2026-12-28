@@ -147,6 +147,7 @@ run_command_cmd "cat-mixed-w" 'cat dir-mixed/*'
 run_command_cmd "cat-denied-w" 'cat dir-denied/*'
 run_change_cmd "cat-after-various-1" change delete --all
 # find
+MAIA_TEST_OUTPUT_CONDITION="hidemaiahomedir"
 run_command_cmd "find" 'find'
 run_command_cmd "find-mixed" 'find dir-mixed'
 run_command_cmd "find-mixeds" 'find dir-mixed/'

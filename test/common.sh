@@ -33,6 +33,7 @@ REGENERATE="${REGENERATE:-false}"
 DRYRUN="${DRYRUN:-false}"
 VERBOSE="${VERBOSE:-false}"
 DEBUG="${DEBUG:-false}"
+MAIA_TEST_OUTPUT_CONDITION=""
 
 # Utility: Remove a file if it exists and is empty
 remove_if_empty() {
@@ -103,6 +104,17 @@ cleanup_mock_curl() {
     unset MOCK_CURL_RESPONSE_FILE
 }
 
+normalize_conditional() {
+    case "$MAIA_TEST_OUTPUT_CONDITION" in
+	hidemaiahomedir)
+	    grep -v '/.maia/'
+	    ;;
+	*)
+	    cat
+	    ;;
+    esac
+}
+
 normalize_output() {
     local GITBASHW=qpoiu4vpoupoimcsrpoicsomethingthatwedefinitelydonotreplace
     local GITBASHWJQ="$GITBASHW"
@@ -116,7 +128,7 @@ normalize_output() {
 	GITBASHHJQ=${GITBASHH//\\//}
 	GITBASHH=${GITBASHH//\\/\\\\}
     fi
-    grep -v /.maia/ | sed "
+    normalize_conditional | sed "
 s/\x1B\[[0-9;]*m//g;
 s|$XMAIA_HOME|<MAIA_HOME>|g;
 s|$GITBASHH|<MAIA_HOME>|g;
