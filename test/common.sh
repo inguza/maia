@@ -116,7 +116,7 @@ normalize_output() {
 	GITBASHHJQ=${GITBASHH//\\//}
 	GITBASHH=${GITBASHH//\\/\\\\}
     fi
-    sed "
+    grep -v /.maia/ | sed "
 s/\x1B\[[0-9;]*m//g;
 s|$XMAIA_HOME|<MAIA_HOME>|g;
 s|$GITBASHH|<MAIA_HOME>|g;

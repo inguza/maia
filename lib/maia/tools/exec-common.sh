@@ -535,13 +535,39 @@ _exec_expand_path_operand() {
     fi
 }
 
+_exec_policy_relative_path() {
+    local workspace_root="$1" path="$2" output_name="$3" candidate resolved
+    local -n output_ref="$output_name"
+    if [[ "$path" == /* ]]; then
+        candidate="$path"
+    else
+        candidate="$workspace_root/$path"
+    fi
+    if ! resolved="$(realpath -m -- "$candidate" 2>/dev/null)"; then
+        printf '[ERROR] Unable to resolve path: %s\n' "$path" >&2
+        return 2
+    fi
+    if [[ "$workspace_root" == / ]]; then
+        [[ "$resolved" == /* ]] || return 1
+        output_ref="${resolved#/}"
+        [[ -n "$output_ref" ]] || output_ref=.
+    elif [[ "$resolved" == "$workspace_root" ]]; then
+        output_ref=.
+    elif [[ "$resolved" == "$workspace_root"/* ]]; then
+        output_ref="${resolved#"$workspace_root"/}"
+    else
+        printf '[ERROR] Path resolves outside the workspace: %s\n' "$path" >&2
+        return 1
+    fi
+}
+
 _exec_emit_atom() {
     local token="$1" type_name="$2" output_name="$3" implications_name="$4"
     local denied_name="$5" filter_count_name="$6" filter_accepted_name="$7" emit_output="${8:-true}"
     local -n output="$output_name" implications="$implications_name"
     local -n denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
-    local mode=none recursive=nonrecursive item status filtered=0 minimum=0 operation requested_operation file_decision path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status
-    local -a file_operations=(read)
+    local mode=none recursive=nonrecursive item status filtered=0 minimum=0 operation requested_operation file_decision file_rule recursive_deny_rule path policy_path checked_path absolute_path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status workspace_root recursive_scope recursive_tree recursive_denied symlink_found
+    local -a file_operations=() operation_paths=() recursive_paths=()
     if [[ "$type_name" == path || "$type_name" == path:* ]]; then
         if item="$(_exec_implication_value R "$implications_name")"; then
             recursive="${item#R}"
@@ -554,8 +580,27 @@ _exec_emit_atom() {
             minimum="${item#F}"
             if [[ -z "$minimum" ]]; then minimum=1; fi
         fi
+        case "$type_name" in
+            path:read) file_operations=(read) ;;
+            path:list) file_operations=(list) ;;
+            path:write) file_operations=(write) ;;
+            path:append) file_operations=(append) ;;
+            path)
+                for item in "${implications[@]}"; do
+                    case "$item" in
+                        Pr) [[ " ${file_operations[*]} " == *' read '* ]] || file_operations+=(read) ;;
+                        Pl) [[ " ${file_operations[*]} " == *' list '* ]] || file_operations+=(list) ;;
+                        Pw) [[ " ${file_operations[*]} " == *' write '* ]] || file_operations+=(write) ;;
+                        Pa) [[ " ${file_operations[*]} " == *' append '* ]] || file_operations+=(append) ;;
+                    esac
+                done
+                ;;
+        esac
+        ((${#file_operations[@]} > 0)) || file_operations=(read)
         message_file="$(mktemp)" || return 2
-        if _exec_expand_path_operand "$token" "$recursive" "$mode" true 2>"$message_file"; then
+        # Expansion is intentionally policy-neutral. The path type below
+        # selects the read, list, write, or append policy to enforce.
+        if _exec_expand_path_operand "$token" "$recursive" none true 2>"$message_file"; then
             status=0
         else
             status=$?
@@ -567,57 +612,150 @@ _exec_emit_atom() {
         fi
         if (( status == 0 )); then
             filtered="${_EXEC_EXPANDED_FILTERED_COUNT:-0}"
-            for item in "${implications[@]}"; do
-                case "$item" in
-                    Pw) file_operations+=(write) ;;
-                    Pa) file_operations+=(append) ;;
-                esac
-            done
+            workspace_root="$(resolve_workspace_root)"
+            [[ -n "$workspace_root" ]] || return 2
             for path in "${_EXEC_EXPANDED_PATHS[@]}"; do
-                path_allowed=true
-                for requested_operation in "${file_operations[@]}"; do
-                    operation="$requested_operation"
-                    if [[ "$operation" == write ]]; then
-                        if [[ -e "$path" || -L "$path" ]]; then operation=change; else operation=create; fi
-                    fi
-                    cache_key="$operation"$'\034'"$path"
-                    if [[ ${_EXEC_FILE_DECISION_CACHE[$cache_key]+present} ]]; then
-                        file_decision="${_EXEC_FILE_DECISION_CACHE[$cache_key]}"
-                        captured_message="${_EXEC_FILE_DECISION_MESSAGES_CACHE[$cache_key]}"
-                    else
-                        message_file="$(mktemp)" || return 2
-                        if file_decision="$(approval_file_decision "$operation" "$path" 2>"$message_file")"; then
-                            check_status=0
-                        else
-                            check_status=$?
-                        fi
-                        captured_message="$(<"$message_file")"
-                        rm -f -- "$message_file"
-                        _EXEC_FILE_DECISION_CACHE[$cache_key]="$file_decision"
-                        _EXEC_FILE_DECISION_MESSAGES_CACHE[$cache_key]="$captured_message"
-                        if (( check_status != 0 )); then
-                            [[ -n "$captured_message" ]] && _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
+                if _exec_policy_relative_path "$workspace_root" "$path" policy_path; then
+                    :
+                else
+                    check_status=$?
+                    (( check_status == 2 )) && return 2
+                    denied=true
+                    _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Path resolves outside the workspace: $path")
+                    continue
+                fi
+                absolute_path="$workspace_root"
+                [[ "$absolute_path" == / ]] || absolute_path+="/"
+                [[ "$policy_path" == . ]] || absolute_path+="$policy_path"
+                recursive_scope=false
+                recursive_tree=false
+                symlink_found=false
+                if [[ "$recursive" != nonrecursive ]]; then
+                    recursive_scope=true
+                    operation_paths=("$policy_path")
+                    if [[ -d "$absolute_path" ]]; then
+                        recursive_tree=true
+                        recursive_paths=()
+                        if ! approval_file_paths_within_depth recursive_paths "$absolute_path" "$recursive"; then
+                            printf '[ERROR] Unable to inspect recursive path: %s\n' "$path" >&2
                             return 2
                         fi
-                    fi
-                    if [[ -n "$captured_message" ]]; then
-                        _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
-                    fi
-                    case "$file_decision" in
-                        allow) ;;
-                        propose) _EXEC_PATH_PROPOSED=true ;;
-                        deny)
-                            if [[ "$mode" == filter ]]; then
-                                path_allowed=false
-                                _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Access to $path is denied.")
-                            else
-                                denied=true
-                                _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Access to $path is denied.")
+                        for checked_path in "${recursive_paths[@]}"; do
+                            if [[ -L "$checked_path" ]]; then
+                                symlink_found=true
+                                break
                             fi
-                            ;;
-                        *) return 2 ;;
-                    esac
+                        done
+                        operation_paths=()
+                        for checked_path in "${recursive_paths[@]}"; do
+                            if [[ "$checked_path" == "$workspace_root" ]]; then
+                                operation_paths+=(.)
+                            elif [[ "$workspace_root" == / ]]; then
+                                operation_paths+=("${checked_path#/}")
+                            else
+                                operation_paths+=("${checked_path#"$workspace_root"/}")
+                            fi
+                        done
+                    fi
+                else
+                    operation_paths=("$policy_path")
+                fi
+                path_allowed=true
+                recursive_denied="$symlink_found"
+                if [[ "$recursive_denied" == true ]]; then
+                    denied=true
+                    _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Cannot safely inspect a recursive path containing a symbolic link: $path")
+                fi
+                for requested_operation in "${file_operations[@]}"; do
+                    [[ "$recursive_denied" == true || "$path_allowed" == false ]] && break
+                    # Recursive content access must reject a scope that can
+                    # reach any explicitly denied path. Listing is different:
+                    # denied files' presence/metadata remains visible, while
+                    # the per-path list checks below deny directories whose
+                    # own contents are denied.
+                    if [[ "$recursive_scope" == true && "$requested_operation" != list && -d "$absolute_path" ]] && approval_file_path_may_reach_denied "$policy_path" "$recursive" recursive_deny_rule; then
+                        denied=true
+                        recursive_denied=true
+                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied by rule '$recursive_deny_rule'.")
+                        break
+                    fi
+                    if [[ "$recursive_tree" == true ]]; then
+                        case "$requested_operation" in
+                            read) ;;
+                            write|append)
+                                if approval_file_path_may_reach_action propose "$policy_path" "$recursive"; then
+                                    _EXEC_PATH_PROPOSED=true
+                                fi
+                                if ! approval_file_recursive_grant_covers "$requested_operation" "$policy_path" "$recursive"; then
+                                    _EXEC_PATH_PROPOSED=true
+                                fi
+                                ;;
+                        esac
+                    fi
+                    [[ "$recursive_denied" == true ]] && break
+                    for checked_path in "${operation_paths[@]}"; do
+                        operation="$requested_operation"
+                        absolute_path="$workspace_root"
+                        [[ "$absolute_path" == / ]] || absolute_path+="/"
+                        [[ "$checked_path" == . ]] || absolute_path+="$checked_path"
+                        if [[ "$operation" == write ]]; then
+                            if [[ -e "$absolute_path" || -L "$absolute_path" ]]; then operation=change; else operation=create; fi
+                        fi
+                        cache_key="$operation"$'\034'"$checked_path"
+                        if [[ ${_EXEC_FILE_DECISION_CACHE[$cache_key]+present} ]]; then
+                            file_decision="${_EXEC_FILE_DECISION_CACHE[$cache_key]}"
+                            captured_message="${_EXEC_FILE_DECISION_MESSAGES_CACHE[$cache_key]}"
+                        else
+                            message_file="$(mktemp)" || return 2
+                            if file_decision="$(approval_file_decision "$operation" "$checked_path" 2>"$message_file")"; then
+                                check_status=0
+                            else
+                                check_status=$?
+                            fi
+                            captured_message="$(<"$message_file")"
+                            rm -f -- "$message_file"
+                            _EXEC_FILE_DECISION_CACHE[$cache_key]="$file_decision"
+                            _EXEC_FILE_DECISION_MESSAGES_CACHE[$cache_key]="$captured_message"
+                            if (( check_status != 0 )); then
+                                [[ -n "$captured_message" ]] && _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
+                                return 2
+                            fi
+                        fi
+                        if [[ -n "$captured_message" ]]; then
+                            _EXEC_TYPE_DENIAL_MESSAGES+=("$captured_message")
+                        fi
+                        case "$file_decision" in
+                            allow) ;;
+                            propose) _EXEC_PATH_PROPOSED=true ;;
+                            deny)
+                                if [[ "$recursive_scope" == true ]]; then
+                                    denied=true
+                                    recursive_denied=true
+                                    file_rule="$(approval_file_denial_rule "$operation" "$checked_path")"
+                                    if [[ -n "$file_rule" ]]; then
+                                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied by rule '$file_rule'.")
+                                    else
+                                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied.")
+                                    fi
+                                    break
+                                elif [[ "$mode" == filter ]]; then
+                                    path_allowed=false
+                                    _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Access to $path is denied.")
+                                    break
+                                else
+                                    denied=true
+                                    path_allowed=false
+                                    _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Access to $path is denied.")
+                                    break
+                                fi
+                                ;;
+                            *) return 2 ;;
+                        esac
+                    done
                 done
+                if [[ "$recursive_denied" == true ]]; then
+                    break
+                fi
                 if [[ "$path_allowed" == true ]]; then
                     _EXEC_MATCHED_PATHS+=("$path")
                     accepted=$((accepted + 1))
@@ -626,6 +764,9 @@ _exec_emit_atom() {
                     rejected=$((rejected + 1))
                 fi
             done
+            if [[ "$denied" == true && "$recursive_denied" == true ]]; then
+                return 0
+            fi
             filter_count=$((filter_count + filtered + rejected))
             filter_accepted=$((filter_accepted + accepted))
             return 0
@@ -1582,15 +1723,15 @@ _exec_rule_matches() {
         fi
     fi
     if (( path_filter_count > 0 && path_filter_accepted < minimum )); then
-        denied=true
+        denied_by_type=true
     fi
-    path_denied="$denied"
+    path_denied="$denied_by_type"
     # The executable name is matched but is not returned as an argument.
     if ((${#_EXEC_MATCHED_OUTPUT[@]} > 0)); then
         _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:1}")
     fi
     _EXEC_TYPE_DENIAL_MESSAGES=("${prior_denials[@]}" "${_EXEC_TYPE_DENIAL_MESSAGES[@]}")
-    if [[ "$denied" == true ]]; then
+    if [[ "$denied_by_type" == true ]]; then
         return 3
     fi
     if [[ "$_EXEC_PATH_PROPOSED" == true ]]; then
@@ -1614,7 +1755,7 @@ exec_approval_decision() {
     _EXEC_FILE_DECISION_MESSAGES_CACHE=()
     shift 2
     (($# > 0)) || return 0
-    local command="$1" rule_index status policy rule_suffix rule_text candidate_path_denied=false message
+    local command="$1" rule_index status policy rule_suffix rule_text candidate_path_denied=false candidate_recursive_deny=false message
     local exec_allow=false exec_deny=false exec_propose=false exec_matched=false exec_selected=false terminal_matched=false
     local paths_baseline_set=false paths_disagree=false path_index
     local -a call_args=() selected_exec_args=() selected_exec_paths=() selected_exec_messages=() candidate_messages=() candidate_paths=()
@@ -1647,6 +1788,22 @@ exec_approval_decision() {
             return 2
         elif (( status == 1 )); then
             continue
+        fi
+
+        candidate_recursive_deny=false
+        if (( status == 3 )); then
+            for message in "${candidate_messages[@]}"; do
+                if [[ "$message" == "[ERROR] Recursive access to "* || "$message" == "[ERROR] Cannot safely inspect a recursive path containing a symbolic link:"* ]]; then
+                    candidate_recursive_deny=true
+                    break
+                fi
+            done
+        fi
+        if [[ "$candidate_recursive_deny" == true ]]; then
+            terminal_matched=true
+            decision_ref=deny
+            _EXEC_TYPE_DENIAL_MESSAGES=("${candidate_messages[@]}")
+            break
         fi
 
         case "$policy" in

@@ -10,10 +10,10 @@
 . "$MAIA_CORE_LIB_DIR/approval-common.sh"
 
 # Print allow, propose, or deny for an already path-checked file operation.
-# A matching readonly restriction wins over proposals and grants; proposals
-# win over grants. Unmatched mutations use default_file_policy. Callers must
-# expand and check paths with approval_file_expand_and_check_paths first.
-# Usage: approval_file_decision <operation> <path> [<path> ...]
+# Reads and listings are denied only by applicable :deny rules. Mutations are
+# denied by :deny or :readonly, proposed by :propose, and otherwise require a
+# matching grant. An unmatched mutation is proposed.
+# Usage: approval_file_decision <read|list|create|change|append|...> <path> [...]
 approval_file_decision() {
     if (($# < 2)); then
         printf 'deny\n'
@@ -23,21 +23,18 @@ approval_file_decision() {
     local operation="$1"
     shift
     local rules_file rule pattern rule_action path path_decision decision active_entry
-    local default_policy
     rules_file="$(file_for_scope session file-approval.txt)"
-    default_policy="$(get_setting default_file_policy)"
-    case "$default_policy" in
-        allow|propose|deny) ;;
-        *) default_policy=propose ;;
-    esac
-
     decision=allow
     local matched_grant matched_propose
     for path in "$@"; do
         path_decision=""
         matched_grant=false
         matched_propose=false
-        if [[ -n "$rules_file" && -f "$rules_file" ]]; then
+        if [[ "$operation" == list ]]; then
+            if approval_file_list_path_is_denied "$path"; then
+                path_decision=deny
+            fi
+        elif [[ -n "$rules_file" && -f "$rules_file" ]]; then
             while IFS= read -r rule || [[ -n "$rule" ]]; do
                 approval_rule_parse_line "$rule" active_entry || continue
                 approval_rule_split_suffix "$active_entry" pattern rule_action || continue
@@ -45,35 +42,47 @@ approval_file_decision() {
 
                 case "$rule_action" in
                     deny)
-                        :
+                        path_decision=deny
+                        break
                         ;;
                     readonly)
-                        if [[ "$operation" != read ]]; then
-                            path_decision=deny
-                            break
-                        fi
+                        case "$operation" in
+                            read|list) ;;
+                            *) path_decision=deny; break ;;
+                        esac
                         ;;
                     propose)
-                        [[ "$operation" == read ]] || matched_propose=true
+                        case "$operation" in
+                            read|list) ;;
+                            *) matched_propose=true ;;
+                        esac
                         ;;
                     *)
-                        if [[ "$operation" != read ]] && approval_effect_allows file "$rule_action" "$operation"; then
-                            matched_grant=true
-                        fi
+                        case "$operation" in
+                            read|list) ;;
+                            *)
+                                if approval_effect_allows file "$rule_action" "$operation"; then
+                                    matched_grant=true
+                                fi
+                                ;;
+                        esac
                         ;;
                 esac
             done < "$rules_file"
         fi
         if [[ -z "$path_decision" ]]; then
-            if [[ "$operation" == read ]]; then
-                path_decision=allow
-            elif [[ "$matched_propose" == true ]]; then
-                path_decision=propose
-            elif [[ "$matched_grant" == true ]]; then
-                path_decision=allow
-            else
-                path_decision="$default_policy"
-            fi
+            case "$operation" in
+                read|list) path_decision=allow ;;
+                *)
+                    if [[ "$matched_propose" == true ]]; then
+                        path_decision=propose
+                    elif [[ "$matched_grant" == true ]]; then
+                        path_decision=allow
+                    else
+                        path_decision=propose
+                    fi
+                    ;;
+            esac
         fi
         if [[ "$path_decision" == deny ]]; then
             decision=deny
@@ -85,18 +94,189 @@ approval_file_decision() {
     printf '%s\n' "$decision"
 }
 
+# Listing an existing directory reads its contents, but merely listing an
+# existing file reveals its presence/metadata rather than its content. If a
+# requested path is absent, check it and each ancestor: a denied directory
+# must not be bypassed by asking for a missing path below it.
+approval_file_list_path_is_denied() {
+    local path="$1" current workspace_root filesystem_path
+    workspace_root="$(resolve_workspace_root)"
+    [[ -n "$workspace_root" ]] || return 1
+    filesystem_path="$path"
+    if [[ "$path" != /* ]]; then
+        filesystem_path="$workspace_root/$path"
+    fi
+    if [[ -d "$filesystem_path" ]]; then
+        approval_file_path_is_denied "$path"
+        return $?
+    fi
+    if [[ -e "$filesystem_path" || -L "$filesystem_path" ]]; then
+        return 1
+    fi
+    current="${path%/}"
+    [[ -n "$current" ]] || current=.
+    while :; do
+        if approval_file_path_is_denied "$current"; then
+            return 0
+        fi
+        [[ "$current" != . && "$current" != / ]] || break
+        case "$current" in
+            */*) current="${current%/*}"; [[ -n "$current" ]] || current=/ ;;
+            *) current=. ;;
+        esac
+    done
+    return 1
+}
+
+# Collect the root and its descendants through the requested depth. Depth zero
+# contains only the root; an unlimited depth walks the full existing tree.
+# Symlinked directories are included as entries but not followed, avoiding
+# cycles and traversal outside the checked workspace.
+approval_file_paths_within_depth() {
+    local output_name="$1" root="$2" depth="$3" current level child
+    local had_nullglob=false had_dotglob=false
+    local -a queue_paths=() queue_levels=()
+    local -n output_paths="$output_name"
+    output_paths=()
+    [[ "$root" == ./* ]] && root="${root#./}"
+    queue_paths=("$root")
+    queue_levels=(0)
+    shopt -q nullglob && had_nullglob=true
+    shopt -q dotglob && had_dotglob=true
+    shopt -s nullglob dotglob
+    while ((${#queue_paths[@]} > 0)); do
+        current="${queue_paths[0]}"
+        level="${queue_levels[0]}"
+        queue_paths=("${queue_paths[@]:1}")
+        queue_levels=("${queue_levels[@]:1}")
+        output_paths+=("$current")
+        if [[ -d "$current" && ! -L "$current" ]] && { [[ "$depth" == unlimited ]] || (( level < depth )); }; then
+            for child in "$current"/*; do
+                queue_paths+=("$child")
+                queue_levels+=($((level + 1)))
+            done
+        fi
+    done
+    [[ "$had_nullglob" == true ]] || shopt -u nullglob
+    [[ "$had_dotglob" == true ]] || shopt -u dotglob
+}
+
+
+# Collect active rules with the requested file-policy action.
+approval_file_action_patterns() {
+    local output_name="$1" action="$2" rules_file rule active_entry pattern rule_action
+    local -n output="$output_name"
+    output=()
+    rules_file="$(file_for_scope session file-approval.txt)"
+    [[ -n "$rules_file" && -f "$rules_file" ]] || return 0
+    while IFS= read -r rule || [[ -n "$rule" ]]; do
+        approval_rule_parse_line "$rule" active_entry || continue
+        approval_rule_split_suffix "$active_entry" pattern rule_action || continue
+        [[ "$rule_action" == "$action" ]] || continue
+        output+=("${pattern#./}")
+    done < "$rules_file"
+}
+
+# Return success if an operation has a grant pattern that covers every
+# possible descendant path beneath a recursive root. This is deliberately
+# limited to a trailing wildcard; narrower grants cannot prove that an
+# arbitrary recursive writer's future targets are all permitted.
+approval_file_recursive_grant_covers() {
+    local operation="$1" root="${2#./}" depth="$3" action pattern prefix suffix
+    local -a actions=() patterns=()
+    [[ "$depth" == 0 ]] && return 0
+    case "$operation" in
+        write) actions=(write) ;;
+        append) actions=(append write) ;;
+        *) return 1 ;;
+    esac
+    if [[ "$root" == . ]]; then
+        prefix=""
+    else
+        prefix="${root%/}/"
+    fi
+    for action in "${actions[@]}"; do
+        approval_file_action_patterns patterns "$action"
+        for pattern in "${patterns[@]}"; do
+            [[ "$pattern" == "$prefix"* ]] || continue
+            suffix="${pattern#"$prefix"}"
+            if [[ "$suffix" == '*' || "$suffix" == '**' ]]; then
+                return 0
+            fi
+        done
+    done
+    return 1
+}
+
+# Return success when a matching rule action applies to the traversal root or
+# could apply to a descendant within depth. Unlike directory inheritance, an
+# action on an ancestor path does not apply to a child path.
+approval_file_path_may_reach_action() {
+    local action="$1" root="${2#./}" depth="$3" pattern root_component pattern_component
+    local i root_count pattern_count
+    local -a patterns=() root_components=() pattern_components=()
+    approval_file_action_patterns patterns "$action"
+    ((${#patterns[@]} > 0)) || return 1
+    [[ -n "$root" ]] || root=.
+    root="${root%/}"
+    [[ -n "$root" ]] || root=.
+    if [[ "$root" != . ]]; then
+        IFS='/' read -r -a root_components <<< "$root"
+    fi
+    root_count=${#root_components[@]}
+
+    for pattern in "${patterns[@]}"; do
+        pattern="${pattern#./}"
+        while [[ "$pattern" == */ ]]; do pattern="${pattern%/}"; done
+        [[ -n "$pattern" && "$pattern" != /* ]] || continue
+        pattern_components=()
+        IFS='/' read -r -a pattern_components <<< "$pattern"
+        pattern_count=${#pattern_components[@]}
+        ((${pattern_count} > 0)) || continue
+
+        local matches_root=true
+        for ((i=0; i<root_count && i<pattern_count; i++)); do
+            root_component="${root_components[i]}"
+            pattern_component="${pattern_components[i]}"
+            if [[ "$root_component" != $pattern_component ]]; then
+                matches_root=false
+                break
+            fi
+        done
+        [[ "$matches_root" == true ]] || continue
+
+        if (( pattern_count == root_count )); then
+            return 0
+        fi
+        if (( pattern_count > root_count )) && { [[ "$depth" == unlimited ]] || (( pattern_count - root_count <= depth )); }; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 # Return success when traversing from a root could reach a path matched by an
 # explicit deny rule. Compare path components against deny globs; do not
 # enumerate filesystem descendants.
 approval_file_path_may_reach_denied() {
-    local root="${1#./}" depth="${2:-unlimited}" pattern root_component pattern_component
+    local root="${1#./}" depth="${2:-unlimited}" output_name="${3:-}" pattern root_component pattern_component
     local i root_count pattern_count
+    if [[ -n "$output_name" ]]; then printf -v "$output_name" '%s' ''; fi
     local -a denied_patterns=() root_components=() pattern_components=()
     approval_file_denied_patterns denied_patterns
     ((${#denied_patterns[@]} > 0)) || return 1
     [[ -n "$root" ]] || root=.
 
     if approval_file_path_is_denied "$root"; then
+        if [[ -n "$output_name" ]]; then
+            for pattern in "${denied_patterns[@]}"; do
+                pattern="${pattern#./}"
+                if [[ "$root" == $pattern ]]; then
+                    printf -v "$output_name" '%s' "$pattern:deny"
+                    break
+                fi
+            done
+        fi
         return 0
     fi
 
@@ -135,6 +315,7 @@ approval_file_path_may_reach_denied() {
         # A matching deny pattern at or above the traversal root denies access
         # to the root itself, regardless of the descendant depth being checked.
         if (( pattern_count <= root_count )); then
+            if [[ -n "$output_name" ]]; then printf -v "$output_name" '%s' "$pattern:deny"; fi
             return 0
         fi
 
@@ -142,6 +323,7 @@ approval_file_path_may_reach_denied() {
         # this root at which a denied path could occur. Count them all, including
         # literal components after a wildcard (for example dir-denied*/*).
         if [[ "$depth" == unlimited ]] || (( pattern_count - root_count <= depth )); then
+            if [[ -n "$output_name" ]]; then printf -v "$output_name" '%s' "$pattern:deny"; fi
             return 0
         fi
     done
@@ -177,6 +359,56 @@ approval_file_path_is_denied() {
             return 0
         fi
     done < "$rules_file"
+    return 1
+}
+
+# Print the rule responsible for a denied operation, if any. Listing a missing
+# path checks the nearest existing path and its ancestors, matching list policy.
+approval_file_denial_rule() {
+    local operation="$1" path="${2#./}" current filesystem_path workspace_root rules_file rule active_entry pattern action candidate
+    local -a candidates=()
+    if [[ "$operation" == list ]]; then
+        workspace_root="$(resolve_workspace_root)"
+        [[ -n "$workspace_root" ]] || return 1
+        filesystem_path="$path"
+        [[ "$path" == /* ]] || filesystem_path="$workspace_root/$path"
+        if [[ -d "$filesystem_path" ]]; then
+            candidates=("$path")
+        elif [[ -e "$filesystem_path" || -L "$filesystem_path" ]]; then
+            return 1
+        else
+            current="${path%/}"
+            [[ -n "$current" ]] || current=.
+            while :; do
+                candidates+=("$current")
+                [[ "$current" != . && "$current" != / ]] || break
+                case "$current" in
+                    */*) current="${current%/*}"; [[ -n "$current" ]] || current=/ ;;
+                    *) current=. ;;
+                esac
+            done
+        fi
+    else
+        candidates=("$path")
+    fi
+    rules_file="$(file_for_scope session file-approval.txt)"
+    [[ -n "$rules_file" && -f "$rules_file" ]] || return 1
+    for candidate in "${candidates[@]}"; do
+        while IFS= read -r rule || [[ -n "$rule" ]]; do
+            approval_rule_parse_line "$rule" active_entry || continue
+            approval_rule_split_suffix "$active_entry" pattern action || continue
+            [[ "$candidate" == $pattern ]] || continue
+            case "$action" in
+                deny) printf '%s\n' "$pattern:deny"; return 0 ;;
+                readonly)
+                    case "$operation" in
+                        read|list) ;;
+                        *) printf '%s\n' "$pattern:readonly"; return 0 ;;
+                    esac
+                    ;;
+            esac
+        done < "$rules_file"
+    done
     return 1
 }
 

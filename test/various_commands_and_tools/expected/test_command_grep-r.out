@@ -2,6 +2,6 @@
 Tool exited with code 1.
 
 
-[WARNING] Recursive access to . is denied.
+[ERROR] Recursive access to . is denied by rule 'dir-denied*/*:deny'.
 [ERROR] Execution denied.
 ----------------- Tool output manual end --------------------------------------

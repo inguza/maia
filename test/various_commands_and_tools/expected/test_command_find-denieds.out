@@ -1,7 +1,4 @@
 ----------------- Tool output manual start ------------------------------------
-Tool exited with code 1.
-
-
-[WARNING] Recursive access to dir-denied/ is denied.
-[ERROR] Execution denied.
+dir-denied/
+dir-denied/aa.txt
 ----------------- Tool output manual end --------------------------------------

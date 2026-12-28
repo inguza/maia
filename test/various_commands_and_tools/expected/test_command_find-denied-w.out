@@ -1,7 +1,3 @@
 ----------------- Tool output manual start ------------------------------------
-Tool exited with code 1.
-
-
-[WARNING] Access to dir-denied/aa.txt is denied.
-[ERROR] Execution denied.
+dir-denied/aa.txt
 ----------------- Tool output manual end --------------------------------------

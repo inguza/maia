@@ -86,7 +86,8 @@ echo "All" > "$XMAIA_HOME/dir-mixed/all.txt"
 mkdir "$XMAIA_HOME/dir-empty"
 
 run_approve_cmd "approve_tools_testsetup" --type exec replace \
-		"*"
+		"*" \
+		"util-uniq:write"
 
 run_tools_cmd "approve_file_change" replace \
 		"*" \
@@ -188,6 +189,19 @@ run_tool_cmd "maia-change-apply-5-2" "change-apply" '{"ids": ["'$C5'"]}'
 run_change_cmd "change-list-after-change-apply-5-2" list --all
 run_command_cmd "ls-propose-after-file-write-5-2" 'ls dir-propose'
 run_change_cmd "file-after-various-1" delete --all
+
+# Commands that write data
+printf 'alpha\nalpha\nbeta\n' > "$XMAIA_HOME/uniq-input.txt"
+run_command_cmd "uniq-write-denied" 'uniq uniq-input.txt dir-denied/uniq-output.txt'
+run_command_cmd "uniq-check-denied-write" 'ls dir-denied'
+run_command_cmd "uniq-write-readonly" 'uniq uniq-input.txt dir-readonly/uniq-output.txt'
+run_command_cmd "uniq-check-readonly-write" 'ls dir-readonly'
+run_command_cmd "uniq-write-propose" 'uniq uniq-input.txt dir-propose/uniq-output.txt'
+run_command_cmd "uniq-check-proposed-write" 'ls dir-propose'
+run_command_cmd "uniq-write-normal" 'uniq uniq-input.txt dir-writable/uniq-output.txt'
+run_command_cmd "uniq-check-normal-write" 'ls dir-writable'
+run_command_cmd "uniq-check-normal-content" 'cat dir-writable/uniq-output.txt'
+run_change_cmd "uniq-write-cleanup" delete --all
 
 # Cleanup
 cleanup_maia_home

@@ -1,7 +1,5 @@
 ----------------- Tool output manual start ------------------------------------
-Tool exited with code 1.
-
-
-[WARNING] Recursive access to dir-mixed/ is denied.
-[ERROR] Execution denied.
+dir-mixed/
+dir-mixed/all.txt
+dir-mixed/den.txt
 ----------------- Tool output manual end --------------------------------------
