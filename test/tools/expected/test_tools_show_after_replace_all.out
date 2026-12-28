@@ -1955,25 +1955,6 @@ Tool definitions:
     "source": "<MAIA_ROOT>/lib/maia/tools/session.td"
   },
   {
-    "name": "shell-exec",
-    "description": "Execute bash shell commands. An execution proposal will be created. This tool cannot be used with the core-pipe tool.",
-    "command": "shell-exec.sh",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "commands": {
-          "type": "string",
-          "description": "Shell commands to execute, provided as a single shell script."
-        }
-      },
-      "required": [
-        "commands"
-      ],
-      "additionalProperties": false
-    },
-    "source": "<MAIA_ROOT>/lib/maia/tools/shell.td"
-  },
-  {
     "name": "context-skill-remember",
     "description": "Remember a skill instruction in the current context.",
     "command": "skill-remember.sh",

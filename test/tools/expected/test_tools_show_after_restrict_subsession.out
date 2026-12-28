@@ -54,7 +54,6 @@ net-request-ssl
 net-request-tcp
 pandoc
 resource-discover
-shell-exec
 skill-exec
 task-create-private
 task-forget
@@ -2037,25 +2036,6 @@ Tool definitions:
     "exec-dependencies-missing": [
       "pandoc"
     ]
-  },
-  {
-    "name": "shell-exec",
-    "description": "Execute bash shell commands. An execution proposal will be created. This tool cannot be used with the core-pipe tool.",
-    "command": "shell-exec.sh",
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "commands": {
-          "type": "string",
-          "description": "Shell commands to execute, provided as a single shell script."
-        }
-      },
-      "required": [
-        "commands"
-      ],
-      "additionalProperties": false
-    },
-    "source": "<MAIA_ROOT>/lib/maia/tools/shell.td"
   },
   {
     "name": "context-skill-remember",

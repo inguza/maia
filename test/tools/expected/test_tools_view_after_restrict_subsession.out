@@ -52,7 +52,6 @@ net-request-ssl
 net-request-tcp
 pandoc
 resource-discover
-shell-exec
 skill-exec
 task-create-private
 task-forget
