@@ -61,10 +61,11 @@ g			a token or group
 '<' ... '>'		match something of a type
 ... '=>' K		if preceding statement evaluates to true that implies K, where
 			K is a string that specifies implications to remove (!c) or add
-'[' ... ']...'     	the optional group repeated zero or more times
-'{' ... '}...'		the group repeated one or more times
-g'...'			match repeated one or more times
-...'#'n'..'m		match repeated n to m (inclusive) times, n and m are optional
+str'#'n'..'m		match n to m (inclusive) times, n and m are optional
+'[' ... ']...'     	match zero or more times
+'{' ... '}...'		match one or more times
+'[' ... ']#..'m		match zero to m (inclusive) times, m is optional
+'{' ... '}#'n'..'m	match n to m (inclusive) times, n and m are optional
 ```
 
 Notes:
@@ -111,18 +112,38 @@ The type of group syntax defines the lower bound of the cardinality and is other
 The `[ ... ]` syntax simply means that the lower bound is zero (0) by default and `{ ... }` syntax
 means the lower bound is one by default. The default is possible to override.
 
-| Syntax       | Lower bound | Upper bound |
-| ------------ | ----------- | ----------- |
-| [ ... ]      | 0	     | 1 	   |
-| { ... }      | 1	     | 1 	   |
-| [ ... ]...   | 0	     | infinity    |
-| { ... }...   | 1	     | infinity    |
-| [ ... ]#n..m | n	     | m	   |
-| { ... }#n..m | n	     | m	   |
-| [ ... ]#..m  | 0	     | m	   |
-| { ... }#..m  | 1	     | m	   |
-| [ ... ]#n..  | n	     | infinity    |
-| { ... }#n..  | n	     | infinity    |
+| Syntax       | Lower bound | Upper bound | Outside group | In group | In sub-group
+| ------------ | ----------- | ----------- | ------------- | -------- | ------------
+| str	       | 1	     | 1	   | Yes	   | Yes      | Yes
+| str#n..m     | n	     | m	   | No            | Yes      | No
+| str#..m      | 0	     | m	   | No	      	   | Yes      | No
+| str#n..      | n	     | infinity	   | No            | Yes      | No
+| [ ... ]      | 0	     | 1 	   | Yes	   | No	      | No
+| { ... }      | 1	     | 1 	   | Yes	   | Yes      | Yes
+| [ ... ]...   | 0	     | infinity    | Yes	   | No	      | No
+| { ... }...   | 1	     | infinity    | Yes	   | No	      | No
+| [ ... ]#n..m | n	     | m	   | Yes	   | No	      | No
+| { ... }#n..m | n	     | m	   | Yes	   | No	      | No
+| [ ... ]#..m  | 0	     | m	   | Yes	   | No	      | No
+| { ... }#..m  | 1	     | m	   | Yes	   | No	      | No
+| [ ... ]#n..  | n	     | infinity    | Yes	   | No	      | No
+| { ... }#n..  | n	     | infinity    | Yes	   | No	      | No
+
+'[' ... ']'n'..'m where n > 0 is allowed but not recommended. For that use '{...}' instead since the
+optional meaning disappear with n > 0.
+
+The cardinality express how many times an item must be present.
+
+Example:
+
+With the rule { -R | -x | -y }... one of the options -R or -x or -y must be present one or more times.
+Differently put the cardinality of each item -R, -x and -y is 0..inf but the total cardinality is 1..inf.
+
+But it is also possible to express cardinality for an item in a repeated group. In this case it means how
+many times that specific item must be present within that repeated group.
+
+With the rule { -R#1.. | -x | -y }... the options -x and -y may be present zero or more times, but -R
+must be present at least once.
 
 ## Types
 
@@ -194,7 +215,8 @@ that only have one letter the value is true or false.
 
 Implications are updated after each parsed command-line argument is matched. If matching one argument
 produces both withdrawal and addition for the same implication, the withdrawal is applied first and then
-additions.
+additions. For the specific case when there are cardinality constraints on the preceeding item the
+implication takes effect as if there were no cardinality contraint.
 
 Example:
 `!RRlT1!H` means remove R (read implication), add Rl (read listing), add T1 (traversal depth 1) and remove

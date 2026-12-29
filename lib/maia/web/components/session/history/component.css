@@ -1,11 +1,15 @@
 .session-history { margin:0 0 1.25rem; }
-.session-history-toolbar { align-items:center; background:Canvas; border-bottom:1px solid #d1d5db; display:flex; flex-wrap:wrap; gap:.75rem; justify-content:space-between; margin-bottom:.75rem; padding:.35rem 0; position:sticky; top:0; z-index:4; }
-.session-history-loading-controls,.session-history-menu-controls { align-items:center; display:flex; flex-wrap:wrap; gap:.35rem; min-width:0; }
+.session-history-toolbar { align-items:center; background:Canvas; border-bottom:1px solid #d1d5db; display:flex; flex-wrap:nowrap; gap:.75rem; justify-content:space-between; margin-bottom:.75rem; padding:.35rem 0; position:sticky; top:0; z-index:4; }
+.session-history-loading-controls,.session-history-menu-controls { align-items:center; display:flex; flex-wrap:nowrap; gap:.35rem; min-width:0; }
+.session-history-loading-controls { flex:1 1 auto; position:relative; }
+.session-history-menu-controls { flex:0 0 auto; }
 .session-history-loading-controls button { align-items:center; box-sizing:border-box; color:CanvasText; display:inline-flex; height:2.25rem; justify-content:center; margin:0; min-width:2.25rem; padding:0; width:2.25rem; }
 .session-history-loading-controls button:hover { background:#e5e7eb; color:#111827; }
 .session-history-loading-controls label { align-items:center; color:#6b7280; display:inline-flex; font-size:.85rem; gap:.3rem; }
 .session-history-loading-controls input { box-sizing:border-box; font:inherit; padding:.2rem .3rem; text-align:center; width:3.5rem; }
-.session-history-remaining { color:#6b7280; font-size:.8rem; }
+.session-history-loading-controls .session-history-remaining { background:transparent; border:0; box-sizing:border-box; color:#6b7280 !important; cursor:pointer; flex:1 1 0; font:inherit; font-size:.8rem; height:auto !important; justify-content:flex-start !important; margin:0 !important; min-width:0 !important; overflow:hidden; padding:.2rem 0 !important; text-align:left; text-overflow:ellipsis; white-space:nowrap; width:auto !important; }
+.session-history-remaining:hover { background:transparent !important; color:#6b7280 !important; text-decoration:underline; }
+.session-history-remaining.is-expanded { background:Canvas; border:1px solid #d1d5db; border-radius:.35rem; box-shadow:0 2px 10px #0003; left:0; overflow:visible; padding:.5rem .65rem !important; position:absolute; right:.25rem; text-overflow:clip; top:calc(100% + .25rem); white-space:normal; z-index:6; }
 .session-history-remaining[hidden],.session-history-loading-controls [hidden] { display:none; }
 .session-history-status { align-items:center; color:#6b7280; display:flex; gap:.5rem; min-height:1.25rem; }
 .session-history-status.error,.session-history-dialog-error { color:#b91c1c; }
@@ -109,19 +113,9 @@
 .session-history-dialog-actions { display:flex; gap:.5rem; justify-content:flex-end; margin-top:1.25rem; }
 .session-history-dialog-actions button { margin:0; }
 @media (max-width:48rem) {
-    .session-history-toolbar {
-        align-items:center;
-        display:grid;
-        gap:.35rem .25rem;
-        grid-template-areas:"remaining remaining remaining remaining remaining remaining" ". earlier turns all . menus";
-        grid-template-columns:2.75rem 2.25rem max-content 2.25rem minmax(0,1fr) max-content;
-    }
-    .session-history-loading-controls { display:contents; }
-    .session-history-loading-controls [data-history-action="earlier"] { grid-area:earlier; }
-    .session-history-loading-controls [data-history-role="turn-count-control"] { grid-area:turns; }
-    .session-history-loading-controls [data-history-action="all"] { grid-area:all; }
-    .session-history-remaining { flex-basis:auto; grid-area:remaining; white-space:normal; }
-    .session-history-menu-controls { flex-wrap:nowrap; gap:.15rem; grid-area:menus; justify-content:flex-end; }
+    .session-history-toolbar { gap:.35rem .25rem; }
+    .session-history-loading-controls { gap:.25rem; }
+    .session-history-menu-controls { gap:.15rem; justify-content:flex-end; }
     .session-history-menu-controls .maia-action-menu-trigger-text { display:none; }
     .session-history-message { max-width:94%; }
 }

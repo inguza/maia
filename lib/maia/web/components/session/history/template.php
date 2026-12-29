@@ -7,7 +7,7 @@
                 turns
             </label>
             <button type="button" data-history-action="all" hidden title="Load entire history" aria-label="Load entire history">&#x21C8;</button>
-            <span class="session-history-remaining" data-history-role="remaining" hidden></span>
+            <button type="button" class="session-history-remaining" data-history-role="remaining" aria-expanded="false" hidden></button>
         </div>
         <div class="session-history-menu-controls">
             <span data-history-role="tool-view-menu"></span>
