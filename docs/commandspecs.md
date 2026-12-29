@@ -61,7 +61,8 @@ g			a token or group
 '!' a			not
 '/' ... '/'		match whole token using regexp
 '<' ... '>'		match something of a type
-a '=>' K		if a match that implies K (several letters can be specified) or ! K or a combination
+... '=>' K		if preceding statement evaluates to true that implies K, where
+			K is a string that specifies implications to remove (!c) or add
 '[' ... ']...'     	the optional group repeated zero or more times
 '{' ... '}...'		the group repeated one or more times
 g'...'			repeated one or more times
@@ -167,12 +168,44 @@ somecommand { --file | --url }
 
 ## Implications
 
-Multiple implication specifications can be done at the same time, for example !RRl means that the default read
-implication is removed and the specified as list.
+Implications are a way to steer further processing. Implications are defined by `=> K` where K is a string
+of implication removals or implication additions. A removal is specified by !C where C is one capital
+character and an addition i specified by C followed by zero or more lower case letters or numbers. The first
+letter indicates the type of implication, and for some a second letter defining the value. For implications
+that only have one letter the value is true or false.
 
-Implications is a way to steer further processing. Implication consist of a first letter indication the type
-of implication, and for some a second letter defining the value. For implications that only have one letter the
-value is true or false.
+Example:
+`!RRlT1!H` means remove R (read implication), add Rl (read listing), add T1 (traversal depth 1) and remove
+implication H (short options not possible to combine).
+
+The implication applies if the preceding item evaluates to true. It evaluates to true if the preceding item,
+match. An optional item always evaulates to true.
+
+Example 1:
+
+```text
+cmd1 => !H ...
+```
+
+In this example the cmd1 command always imply !H.
+
+Example 2:
+
+```text
+cmd2 <path> [ <option> ]... => O <path>
+```
+
+In the above example the cmd2 command implies O for the second <path> statement but not for the first,
+regardless of the number of options provided, because []... always evaluate to true.
+
+Example 3:
+
+```text
+cmd3 [ -R => R | -h ] <path>
+```
+
+In the above example R is implied if option -R is used.
+
 
 Built in implications
 'H'			within a group multiple short options are allowed as a group
@@ -189,9 +222,9 @@ Built in implications
 
 ### Cumulative orders
 
-Implications are cumulative. An implication becomes effective from the token matched by its expression and remains
-effective until explicitly withdrawn or the current group ends.
-The cumulative order is individual for each implication.
+Implications are cumulative. An implication becomes effective from the token matched by its expression and
+remains effective until explicitly withdrawn or the current group ends. The cumulative order is individual
+for each implication type.
 
 * All (H, O and S) that can take only a true/false value the order is false => true
 * For `T` and `F` a higher d value wins.
