@@ -192,6 +192,10 @@ character and an addition i specified by C followed by zero or more lower case l
 letter indicates the type of implication, and for some a second letter defining the value. For implications
 that only have one letter the value is true or false.
 
+Implications are updated after each parsed command-line argument is matched. If matching one argument
+produces both withdrawal and addition for the same implication, the withdrawal is applied first and then
+additions.
+
 Example:
 `!RRlT1!H` means remove R (read implication), add Rl (read listing), add T1 (traversal depth 1) and remove
 implication H (short options not possible to combine).

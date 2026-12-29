@@ -21,6 +21,7 @@ _EXEC_PATH_PROPOSED=false
 _EXEC_PARSE_DETAIL=""
 _EXEC_PARSE_TEMP_SERIAL=0
 declare -gA _EXEC_IMPLICATION_ADDITIONS=() _EXEC_IMPLICATION_WITHDRAWALS=()
+declare -ga _EXEC_IMPLICATION_CHANGE_RECORDS=()
 _EXEC_TRACK_IMPLICATION_CHANGES=false
 
 _exec_literal_token() {
@@ -322,6 +323,59 @@ _exec_copy_implications() {
     done
 }
 
+_exec_apply_implication_changes() {
+    local implications_name="$1" changes_name="$2" record family value
+    local -n implications_ref="$implications_name" changes_ref="$changes_name"
+    local -A removed=()
+    local -a normalized=()
+
+    for record in "${changes_ref[@]}"; do
+        if [[ "$record" == -* ]]; then
+            family="${record#-}"
+            if [[ ! -v removed[$family] ]]; then
+                unset 'implications_ref[$family]'
+                removed["$family"]=1
+                normalized+=("-$family")
+            fi
+        fi
+    done
+
+    for record in "${changes_ref[@]}"; do
+        if [[ "$record" == +* ]]; then
+            record="${record#+}"
+            family="${record%%=*}"
+            value="${record#*=}"
+            _exec_merge_implication_value "$implications_name" "$family" "$value" || return 2
+            normalized+=("+$family=${implications_ref[$family]}")
+        fi
+    done
+
+    changes_ref=("${normalized[@]}")
+}
+
+# Rebuild the legacy addition/withdrawal summaries from the operation log.
+# The conjunction evaluator uses the log as its source of truth so it need not
+# snapshot both summary maps at every nesting level.
+_exec_rebuild_implication_change_maps() {
+    local records_name="$1" record family value
+    local -n records_ref="$records_name"
+    _EXEC_IMPLICATION_ADDITIONS=()
+    _EXEC_IMPLICATION_WITHDRAWALS=()
+    for record in "${records_ref[@]}"; do
+        if [[ "$record" == -* ]]; then
+            family="${record#-}"
+            unset '_EXEC_IMPLICATION_ADDITIONS[$family]'
+            _EXEC_IMPLICATION_WITHDRAWALS["$family"]=1
+        elif [[ "$record" == +* ]]; then
+            record="${record#+}"
+            family="${record%%=*}"
+            value="${record#*=}"
+            unset '_EXEC_IMPLICATION_WITHDRAWALS[$family]'
+            _exec_merge_implication_value _EXEC_IMPLICATION_ADDITIONS "$family" "$value" || return 2
+        fi
+    done
+}
+
 # Merge one value into an implication family using that family's cumulative
 # ordering. This is shared by sequential effects and matching alternatives.
 _exec_merge_implication_value() {
@@ -357,8 +411,7 @@ _exec_merge_implication_value() {
     esac
 }
 
-# Apply a family value and record the effective value as an explicit addition
-# when evaluating a branch for cumulative alternative merging.
+# Apply a family value and append the effective operation to the change log.
 _exec_apply_implication_value() {
     local implications_name="$1" family="$2" value="$3"
     local -n implications="$implications_name"
@@ -366,8 +419,9 @@ _exec_apply_implication_value() {
         return 2
     fi
     if [[ "$_EXEC_TRACK_IMPLICATION_CHANGES" == true ]]; then
-        _exec_merge_implication_value _EXEC_IMPLICATION_ADDITIONS "$family" "${implications[$family]}"
-        return $?
+        unset '_EXEC_IMPLICATION_WITHDRAWALS[$family]'
+        _exec_merge_implication_value _EXEC_IMPLICATION_ADDITIONS "$family" "${implications[$family]}" || return 2
+        _EXEC_IMPLICATION_CHANGE_RECORDS+=("+$family=${implications[$family]}")
     fi
 }
 
@@ -395,8 +449,9 @@ _exec_apply_implications() {
                     H|O|S|T|F|R|W)
                         unset 'implications[$family]'
                         if [[ "$_EXEC_TRACK_IMPLICATION_CHANGES" == true ]]; then
-                            _EXEC_IMPLICATION_WITHDRAWALS["$family"]=1
                             unset '_EXEC_IMPLICATION_ADDITIONS[$family]'
+                            _EXEC_IMPLICATION_WITHDRAWALS["$family"]=1
+                            _EXEC_IMPLICATION_CHANGE_RECORDS+=("-$family")
                         fi
                         ;;
                     *)
@@ -1290,15 +1345,107 @@ _exec_parse_spec_iterative() {
 _exec_eval_conjunction_order() {
     local children_text="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6"
     local args_name="$7" index_name="$8" implications_name="$9" ensures_name="${10}" denied_name="${11}" filter_count_name="${12}" filter_accepted_name="${13}"
-    local child status
-    local -a children=()
+    local -n args_ref="$args_name" index_ref="$index_name" implications_ref="$implications_name" ensures_ref="$ensures_name"
+    local child status child_end selected_end base_index child_path_count before_child_path_count record_start
+    local -A base_implications=() merged_implications=()
+    local -a children=() base_args=() base_virtual=() base_output=() selected_args=() selected_virtual=() selected_output=() child_output=() base_ensures=()
+    local -a base_changes=() merged_changes=() child_changes=()
+    local selected_output_is_path=false child_output_is_path=false item
     read -r -a children <<< "$children_text"
+    base_index="$index_ref"
+    base_args=("${args_ref[@]}")
+    base_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+    base_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+    base_ensures=("${ensures_ref[@]}")
+    _exec_copy_implications "$implications_name" base_implications
+    base_changes=("${_EXEC_IMPLICATION_CHANGE_RECORDS[@]}")
+    selected_end="$base_index"
+    selected_args=("${base_args[@]}")
+    selected_virtual=("${base_virtual[@]}")
+    selected_output=("${base_output[@]}")
     for child in "${children[@]}"; do
+        # Each conjunct tests the same command-level position and incoming
+        # implication state. Its logged changes are committed only after every
+        # conjunct succeeds.
+        args_ref=("${base_args[@]}")
+        _EXEC_MATCH_VIRTUAL=("${base_virtual[@]}")
+        index_ref="$base_index"
+        _EXEC_MATCHED_OUTPUT=("${base_output[@]}")
+        _exec_copy_implications base_implications "$implications_name"
+        _EXEC_IMPLICATION_CHANGE_RECORDS=("${base_changes[@]}")
+        _exec_rebuild_implication_change_maps _EXEC_IMPLICATION_CHANGE_RECORDS || return 2
+        record_start=${#_EXEC_IMPLICATION_CHANGE_RECORDS[@]}
+        before_child_path_count=${#_EXEC_MATCHED_PATHS[@]}
         _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
         status=$?
         if (( status != 0 )); then
+            args_ref=("${base_args[@]}")
+            _EXEC_MATCH_VIRTUAL=("${base_virtual[@]}")
+            index_ref="$base_index"
+            _EXEC_MATCHED_OUTPUT=("${base_output[@]}")
+            _exec_copy_implications base_implications "$implications_name"
+            _EXEC_IMPLICATION_CHANGE_RECORDS=("${base_changes[@]}")
+            _exec_rebuild_implication_change_maps _EXEC_IMPLICATION_CHANGE_RECORDS || return 2
             return "$status"
         fi
+
+        child_changes=("${_EXEC_IMPLICATION_CHANGE_RECORDS[@]:record_start}")
+        merged_changes+=("${child_changes[@]}")
+        child_end="$index_ref"
+        child_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+        child_path_count=${#_EXEC_MATCHED_PATHS[@]}
+        child_output_is_path=false
+        if (( child_path_count > before_child_path_count )); then
+            child_output_is_path=true
+        fi
+        if [[ "$child_output_is_path" == true && "$selected_output_is_path" != true ]] || [[ "$selected_output_is_path" != true && "$child_end" -gt "$selected_end" ]]; then
+            selected_end="$child_end"
+            selected_args=("${args_ref[@]}")
+            selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+            selected_output=("${child_output[@]}")
+            selected_output_is_path="$child_output_is_path"
+        fi
+    done
+
+    _exec_copy_implications base_implications merged_implications
+    _exec_apply_implication_changes merged_implications merged_changes || return 2
+    _exec_copy_implications merged_implications "$implications_name"
+    _EXEC_IMPLICATION_CHANGE_RECORDS=("${base_changes[@]}" "${merged_changes[@]}")
+    _exec_rebuild_implication_change_maps _EXEC_IMPLICATION_CHANGE_RECORDS || return 2
+
+    args_ref=("${selected_args[@]}")
+    _EXEC_MATCH_VIRTUAL=("${selected_virtual[@]}")
+    index_ref="$selected_end"
+    _EXEC_MATCHED_OUTPUT=("${selected_output[@]}")
+
+    # Ensure effects do not disappear when another conjunct supplies the
+    # consuming match. Add ensured output tokens once, at their recorded point.
+    local ensure_record ensure_position ensure_value insert_position inserted_count=0 already_present
+    for ensure_record in "${ensures_ref[@]}"; do
+        already_present=false
+        for item in "${base_ensures[@]}"; do
+            if [[ "$item" == "$ensure_record" ]]; then
+                already_present=true
+                break
+            fi
+        done
+        [[ "$already_present" == true ]] && continue
+        ensure_position="${ensure_record%%$'\t'*}"
+        ensure_value="${ensure_record#*$'\t'}"
+        already_present=false
+        for item in "${_EXEC_MATCHED_OUTPUT[@]}"; do
+            if [[ "$item" == "$ensure_value" ]]; then
+                already_present=true
+                break
+            fi
+        done
+        [[ "$already_present" == true ]] && continue
+        insert_position=$((ensure_position + inserted_count))
+        if (( insert_position > ${#_EXEC_MATCHED_OUTPUT[@]} )); then
+            insert_position=${#_EXEC_MATCHED_OUTPUT[@]}
+        fi
+        _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:insert_position}" "$ensure_value" "${_EXEC_MATCHED_OUTPUT[@]:insert_position}")
+        inserted_count=$((inserted_count + 1))
     done
     return 0
 }
