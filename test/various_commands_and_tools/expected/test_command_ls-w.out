@@ -1,4 +1,6 @@
 ----------------- Tool output manual start ------------------------------------
+diff-left.txt
+diff-right.txt
 file-to-see.txt
 
 dir-denied:

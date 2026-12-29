@@ -101,6 +101,11 @@ run_approve_cmd "approve_file_testsetup" replace \
 		"dir-denied*/*:deny" \
 		"dir-mixed/den.txt:deny"
 
+# diff: exercise the exact-two-path repetition in the command specification
+printf 'left side\n' > "$XMAIA_HOME/diff-left.txt"
+printf 'right side\n' > "$XMAIA_HOME/diff-right.txt"
+run_command_cmd "diff-two-files" 'diff diff-left.txt diff-right.txt'
+
 # grep
 run_command_cmd "grep-r" 'grep -R ""'
 run_command_cmd "grep-r-dot" 'grep -R "" .'
@@ -145,6 +150,11 @@ run_change_cmd "ls-after-various-ls-1" delete --all
 run_command_cmd "cat-readonly-w" 'cat dir-readonly/*'
 run_command_cmd "cat-mixed-w" 'cat dir-mixed/*'
 run_command_cmd "cat-denied-w" 'cat dir-denied/*'
+run_and_check "test_command_${test_id}" $MAIA tool run command-exec "$(jq -cn --arg command "$command_line" '{command: $command}')"
+run_tool_cmd "cat-stdout" core-pipe '{"pipeline":[
+{"name":"core-print","arguments":{"content":"A"}},
+{"name":"command-exec","arguments":{"command":"cat -"}}
+]}'
 run_change_cmd "cat-after-various-1" change delete --all
 # find
 MAIA_TEST_OUTPUT_CONDITION="hidemaiahomedir"

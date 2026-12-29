@@ -33,7 +33,8 @@ $			end of token list
 ...			one or more characters
 .			one character
 str			a string of characters
-a			a token or group [ implementation node: group not ready ]
+a			a token
+g			a token or group
 '...'			... is a literal string
 ......			something (first ...) followed by something else (second ...) and there must be no space in
 			between
@@ -63,10 +64,10 @@ a			a token or group [ implementation node: group not ready ]
 a '=>' K		if a match that implies K (several letters can be specified) or ! K or a combination
 '[' ... ']...'     	the optional group repeated zero or more times
 '{' ... '}...'		the group repeated one or more times
-a'...'			repeated one or more times [implementation note done, also with groups ]
-...'#'a'..'b		repeated a to b (inclusive) times, a and b are optional where a defaults to 0 and
-			b defaults to infinite [impl note: not working ]
-... (not any of above)	match using glob [implementation note: probably just exact match so far ]
+g'...'			repeated one or more times
+...'#'n'..'m		repeated n to m (inclusive) times, n and m are optional where a defaults to 0 and
+			m defaults to infinite
+str			exact match if a string of characters
 ```
 
 Notes:
@@ -234,14 +235,13 @@ to any argument.
 To allow `cmd1` with any file, including `-`.
 
 ```
-cmd1 => !O [ <option> ]... [ <path:read>]... :define util-cat
+cmd1 => !O [ <option> ]... [ <path:read>]... :define util-cmd
 ```
 
 To allow any argument except '-' (stdin).
-[implementation note: not implemented yet]
 
 ```
-cmd1 [ <option> ]... [ <path:read> ]... :define util-cat
+cmd1 [ <option> ]... [ <path:read> ]... :define util-cmd
 ```
 
 The `filecommand` has three subcommands

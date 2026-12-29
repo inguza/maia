@@ -1,5 +1,7 @@
 ----------------- Tool output manual start ------------------------------------
 .
+./diff-right.txt
+./diff-left.txt
 ./dir-empty
 ./dir-mixed
 ./dir-mixed/all.txt

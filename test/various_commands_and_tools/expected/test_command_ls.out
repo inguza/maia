@@ -1,4 +1,6 @@
 ----------------- Tool output manual start ------------------------------------
+diff-left.txt
+diff-right.txt
 dir-denied
 dir-denied2
 dir-empty

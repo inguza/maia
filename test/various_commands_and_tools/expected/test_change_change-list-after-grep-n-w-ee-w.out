@@ -1,4 +1,6 @@
   ID                             TYPE       STATUS     FILENAME
+  <dateandtime>-f797a968       set        pending    
+    <dateandtime>-f797a968-1   shell      failed     
   <dateandtime>-87fa26a9       set        pending    
     <dateandtime>-87fa26a9-1   shell      finished   
   <dateandtime>-629addc2       set        pending    

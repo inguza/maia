@@ -13,7 +13,7 @@ ls => T1 [-B | -l | --time-style=long-iso | -d | -f | -G | -h | -o | -t | -r | -
 
 sort [-n | -s | -v | --show-nonprinting]... [--] [<path:read>]...:define util-sort
 
-cat [--] [<path:read>]...:define util-cat
+cat => !O [<option>]... [<path:read>]...:define util-cat
 
 head [ -n /[0-9]+/ | <option> ]... [--] [<path:read>]...:define util-head
 
@@ -27,4 +27,4 @@ sed --sandbox [--posix | -n | -s | -E | -r | --regexp-extended | -i => Ww ]... [
 uniq [ -c | -d | -D | -i | -u ]... [--] [<path:read>]:define util-uniq
 uniq => S [ -c | -d | -D | -i | -u ]... [--] <path:read> <path:write>:define util-uniq:write
 
-diff => S [ -c | -d | -i | -u | -D /[A-Za-z_][A-Za-z0-9_]*/ | -- => O ]... <path:read> <path:read>:define util-diff
+diff => S [ -c | -d | -i | -u | -D /[A-Za-z_][A-Za-z0-9_]*/ | -- => O ]... <path:read>#2..2:define util-diff
