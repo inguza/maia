@@ -36,18 +36,16 @@ str			a string of characters
 a			a token
 g			a token or group
 '...'			... is a literal string
-......			something (first ...) followed by something else (second ...) and there must be no space in
-			between
-... ...			something (first ...) followed by something else (second ...) and it may be a space in
-    			between
+......			something (first ...) followed by something else (second ...) and no space in between
+... ...			something (first ...) followed by something else (second ...) and space in between
 
 ## Syntax
 
 ```text
 ^ ... ':' 'type' n $	define a type named `n`
 ^ ... ':' 'define' n $	define a command named `n`
-'[' ... ']'		optional group of items
-'{' ... '}'		group of items
+'[' ... ']'		optional group of item(s)
+'{' ... '}'		group of item(s)
 ... '|' ...		or (order within a group does not matter)
 ... '&' ...		and (order within a group does not matter)
 ... ...			and (order matters, first ... must precede directly before second ...)
@@ -65,10 +63,8 @@ g			a token or group
 			K is a string that specifies implications to remove (!c) or add
 '[' ... ']...'     	the optional group repeated zero or more times
 '{' ... '}...'		the group repeated one or more times
-g'...'			repeated one or more times
-...'#'n'..'m		repeated n to m (inclusive) times, n and m are optional where a defaults to 0 and
-			m defaults to infinite
-str			exact match if a string of characters
+g'...'			match repeated one or more times
+...'#'n'..'m		match repeated n to m (inclusive) times, n and m are optional
 ```
 
 Notes:
@@ -105,6 +101,28 @@ The matching is done in the following order:
 4. If ther eare no matching rules the default is to propose.
 
 A matcher/checker error aborts the decision.
+
+## Repetition and grouping
+
+An item or a group of items can be repeated. This is specified using `...` or `#n..m` syntax.
+The `n` and `m` defines the lower and upper bound of the cardinality of that item.
+The `n` determines the lowest number of repetitions and can be 0 or more. The m defines the upper bound.
+The type of group syntax defines the lower bound of the cardinality and is otherwise equvivalent.
+The `[ ... ]` syntax simply means that the lower bound is zero (0) by default and `{ ... }` syntax
+means the lower bound is one by default. The default is possible to override.
+
+| Syntax       | Lower bound | Upper bound |
+| ------------ | ----------- | ----------- |
+| [ ... ]      | 0	     | 1 	   |
+| { ... }      | 1	     | 1 	   |
+| [ ... ]...   | 0	     | infinity    |
+| { ... }...   | 1	     | infinity    |
+| [ ... ]#n..m | n	     | m	   |
+| { ... }#n..m | n	     | m	   |
+| [ ... ]#..m  | 0	     | m	   |
+| { ... }#..m  | 1	     | m	   |
+| [ ... ]#n..  | n	     | infinity    |
+| { ... }#n..  | n	     | infinity    |
 
 ## Types
 
@@ -223,8 +241,7 @@ Built in implications
 ### Cumulative orders
 
 Implications are cumulative. An implication becomes effective from the token matched by its expression and
-remains effective until explicitly withdrawn or the current group ends. The cumulative order is individual
-for each implication type.
+remains effective until explicitly withdrawn. The cumulative order is individual for each implication type.
 
 * All (H, O and S) that can take only a true/false value the order is false => true
 * For `T` and `F` a higher d value wins.
@@ -238,6 +255,67 @@ for each implication type.
 - `H` = true
 
 ## Special handling
+
+### Short option combination
+
+With the `H` implication it is possible to express that short options can be combined into one string.
+For example -abc is treated as -a -b -c from a matching perspective. The letter order is preserved and
+from a matching count perspective the count is the number of letters. For example `-abc` is treated as three
+individual arguments.
+
+The upper bound cardinality of the repeated group used to match the combined command argument token defines
+how many characters is allowed to be split. The remainder get a `~r` prefix. For example if the upper bound
+is 3 the command string -abcde is split into -a -b -c and ~rde. It is possible to match the remainder.
+
+Example 1:
+
+```text
+Rule: cmd1 [ -a | -b | -c ] <path>
+Command: cmd1 -abc <path>
+```
+
+This will not match, since -abc is expanded into -a ~rbc, a will match but nothing matches the ~rbc.
+
+Example 2:
+
+```text
+Rule: cmd2 [ -a | -b | -c ]... <path>
+Command: cmd2 -cba <path>
+```
+
+This will match, since -cba is expanded into -c -b -a and the group match is order independent.
+
+Example 3:
+
+```text
+Rule: cmd3 { { -a | -b } | { -c | -d } }#1..3 [-d] <path>
+Command 1: cmd3 -dca file1
+Command 2: cmd3 -abcd file1
+Command 3: cmd3 file1
+Command 4: cmd3 -a file
+```
+
+In the above exampe 1 and 4 will match. The whole {...} is matched against the expanded string and the
+count is between 1 and 3 inclusive for command 1 and 4.
+The interesting case is command 2. It does not match because it is split into cmd3 -a -b -c ~rd, where
+-a, -b and -c will match with a count of three but nothing match the remainder.
+
+Example 4:
+
+```text
+Rule: cmd4 { -a | -b | -c | -d | /~r.*/ }#1..2 <path>
+Command 1: cmd4 -dca file1
+Command 2: cmd4 -abcd file1
+Command 3: cmd4 file1
+Command 4: cmd4 -a file
+```
+
+| Command | Match | Split into		  | Description
+| ------- | ----- | --------------------- | --------------------------
+| 1       | No    | cmd4 -d -c ~ra file1  | The upper bound of the matches is 2 so even if ~ra is accepted the count does not match
+| 2       | No    | cmd4 -a -b ~rcd file1 | Same reason as command 1
+| 3       | No    | cmd4 file1            | The lower bound of the option match is 1, the match count is 0.
+| 4       | Yes   | cmd4 -a file1         | Match -a 1 times and it is within the bounds.
 
 ### Expected
 

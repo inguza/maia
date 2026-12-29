@@ -491,6 +491,9 @@ maia_command_type_long_opt() {
 maia_command_type_operand() {
     local token="$1" implications_name="$2"
     local -n implications="$implications_name"
+    if [[ "$token" == '~'* ]]; then
+        return 1
+    fi
     if [[ -v implications[O] ]]; then
         return 0
     fi
@@ -822,6 +825,97 @@ _exec_insert_virtual_argument() {
     _EXEC_MATCH_VIRTUAL[position]=true
 }
 
+# Return success when this group contains an exact literal for the current
+# multi-character option. Such options (for example find's -depth) remain one
+# token instead of being interpreted as a short-option bundle.
+_exec_ast_has_literal() {
+    local root="$1" token="$2" types_name="$3" values_name="$4" children_name="$5"
+    local -n node_types="$types_name" node_values="$values_name" node_children="$children_name"
+    local node child
+    local -a pending=() children=()
+    pending=("$root")
+    while ((${#pending[@]} > 0)); do
+        node="${pending[${#pending[@]}-1]}"
+        unset 'pending[${#pending[@]}-1]'
+        pending=("${pending[@]}")
+        if [[ "${node_types[node]}" == atom && "${node_values[node]}" == "$token" ]]; then
+            if _exec_literal_token "${node_values[node]}"; then
+                return 0
+            fi
+        fi
+        children=()
+        read -r -a children <<< "${node_children[node]}"
+        for child in "${children[@]}"; do
+            pending+=("$child")
+        done
+    done
+    return 1
+}
+
+# Expand one short-option bundle in the match stream. The original argv token
+# is added to output once; its logical option letters are matcher-only tokens.
+_exec_expand_short_option_cluster() {
+    local args_name="$1" position="$2" count_name="$3"
+    local -n args_ref="$args_name" count_ref="$count_name"
+    local token letters i prefix_count suffix_start
+    local -a expanded_args=() expanded_virtual=()
+    count_ref=0
+    (( position < ${#args_ref[@]} )) || return 1
+    token="${args_ref[position]}"
+    [[ "$token" == -* && "$token" != --* ]] || return 1
+    letters="${token:1}"
+    (( ${#letters} > 1 )) || return 1
+    [[ "$letters" =~ ^[[:alnum:]]+$ ]] || return 1
+    prefix_count="$position"
+    for ((i=0; i<prefix_count; i++)); do
+        expanded_args+=("${args_ref[i]}")
+        expanded_virtual+=("${_EXEC_MATCH_VIRTUAL[i]:-false}")
+    done
+    for ((i=0; i<${#letters}; i++)); do
+        expanded_args+=("-${letters:i:1}")
+        expanded_virtual+=(true)
+    done
+    suffix_start=$((position + 1))
+    while (( suffix_start < ${#args_ref[@]} )); do
+        expanded_args+=("${args_ref[suffix_start]}")
+        expanded_virtual+=("${_EXEC_MATCH_VIRTUAL[suffix_start]:-false}")
+        suffix_start=$((suffix_start + 1))
+    done
+    if [[ "${_EXEC_MATCH_VIRTUAL[position]:-false}" == false ]]; then
+        _EXEC_MATCHED_OUTPUT+=("$token")
+    fi
+    args_ref=("${expanded_args[@]}")
+    _EXEC_MATCH_VIRTUAL=("${expanded_virtual[@]}")
+    count_ref="${#letters}"
+}
+
+# Replace the unconsumed suffix of a split bundle with a matcher-only ~r token.
+_exec_collapse_short_option_remainder() {
+    local args_name="$1" index="$2" end="$3" remainder="" i suffix_start
+    local -n args_ref="$args_name"
+    local -a collapsed_args=() collapsed_virtual=()
+    (( end > index )) || return 0
+    (( end <= ${#args_ref[@]} )) || return 2
+    for ((i=index; i<end; i++)); do
+        [[ "${args_ref[i]}" =~ ^-[[:alnum:]]$ ]] || return 2
+        remainder+="${args_ref[i]:1}"
+    done
+    for ((i=0; i<index; i++)); do
+        collapsed_args+=("${args_ref[i]}")
+        collapsed_virtual+=("${_EXEC_MATCH_VIRTUAL[i]:-false}")
+    done
+    collapsed_args+=("~r$remainder")
+    collapsed_virtual+=(true)
+    suffix_start="$end"
+    while (( suffix_start < ${#args_ref[@]} )); do
+        collapsed_args+=("${args_ref[suffix_start]}")
+        collapsed_virtual+=("${_EXEC_MATCH_VIRTUAL[suffix_start]:-false}")
+        suffix_start=$((suffix_start + 1))
+    done
+    args_ref=("${collapsed_args[@]}")
+    _EXEC_MATCH_VIRTUAL=("${collapsed_virtual[@]}")
+}
+
 _exec_ast_add() {
     local type="$1" value="$2" children="$3" minimum="$4" maximum="$5"
     local types_name="$6" values_name="$7" children_name="$8" minima_name="$9" maxima_name="${10}" output_name="${11}"
@@ -964,6 +1058,17 @@ _exec_parse_item_atom() {
         return 2
     fi
     case "$token" in
+        '~r'*)
+            [[ "$atom" =~ ^~r([[:alnum:]]*)$ ]] || return 2
+            value="${BASH_REMATCH[1]}"
+            _exec_ast_add remainder "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" node
+            if [[ "$minimum" == 1 && "$maximum" == 1 ]]; then
+                output="$node"
+            else
+                _exec_ast_add repeat token "$node" "$minimum" "$maximum" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            fi
+            return 0
+            ;;
         '~e'|'~a')
             (( index < ${#tokens[@]} )) || return 2
             value="${tokens[index]}"
@@ -1103,6 +1208,8 @@ _exec_parse_spec_iterative() {
                 body="${atom:1:${#atom}-2}"
                 if [[ "$atom" == "$token" ]]; then
                     if [[ "$open" == '[' ]]; then minimum=0; maximum=1; else minimum=1; maximum=1; fi
+                elif [[ "$token" == *'#..'* ]]; then
+                    if [[ "$open" == '[' ]]; then minimum=0; else minimum=1; fi
                 elif [[ "$maximum" == -1 && "$open" == '[' && "$token" == *'...' ]]; then
                     minimum=0
                 fi
@@ -1213,7 +1320,7 @@ _exec_eval_node() {
             fi
             value="${args[index]}"
             local emit_output=true
-            if [[ "${_EXEC_MATCH_VIRTUAL[index]:-false}" == true ]]; then
+            if [[ "${_EXEC_MATCH_VIRTUAL[index]:-false}" != false ]]; then
                 emit_output=false
             fi
             item="${values[node]}"
@@ -1257,6 +1364,21 @@ _exec_eval_node() {
             if [[ "$emit_output" == true ]]; then
                 _EXEC_MATCHED_OUTPUT+=("$value")
             fi
+            return 0
+            ;;
+        remainder)
+            if (( index >= ${#args[@]} )); then
+                return 1
+            fi
+            value="${args[index]}"
+            if [[ "$value" != '~r'* || ${#value} -le 2 ]]; then
+                return 1
+            fi
+            value="${value#~r}"
+            if [[ -n "${values[node]}" && "${values[node]}" != "$value" ]]; then
+                return 1
+            fi
+            index=$((index + 1))
             return 0
             ;;
         ensure)
@@ -1547,7 +1669,26 @@ _exec_eval_node() {
             _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS repeat_implication_additions
             _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS repeat_implication_withdrawals
             local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") repeat_paths=("${_EXEC_MATCHED_PATHS[@]}")
+            local cluster_end=0 cluster_count=0
             while (( maximum < 0 || repetitions < maximum )); do
+                if [[ "${types[node]}" == group && "${implications[H]+present}" == present ]]; then
+                    if (( cluster_end <= index )); then
+                        cluster_end=0
+                        if (( index < ${#args[@]} )) && ! _exec_ast_has_literal "$child" "${args[index]}" "$types_name" "$values_name" "$children_name"; then
+                            if _exec_expand_short_option_cluster "$args_name" "$index" cluster_count; then
+                                cluster_end=$((index + cluster_count))
+                            else
+                                status=$?
+                                if (( status == 2 )); then
+                                    return 2
+                                fi
+                            fi
+                        fi
+                    fi
+                elif (( cluster_end > index )); then
+                    _exec_collapse_short_option_remainder "$args_name" "$index" "$cluster_end" || return 2
+                    cluster_end=0
+                fi
                 local before_index="$index" before_denied="$denied" before_filter_count="$filter_count" before_filter_accepted="$filter_accepted"
                 local before_path_proposed="$_EXEC_PATH_PROPOSED"
                 local before_output_count=${#_EXEC_MATCHED_OUTPUT[@]} before_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
@@ -1602,6 +1743,9 @@ _exec_eval_node() {
                     break
                 fi
             done
+            if (( cluster_end > index )); then
+                _exec_collapse_short_option_remainder "$args_name" "$index" "$cluster_end" || return 2
+            fi
             if (( repetitions < minimum )); then
                 index="$start_index"
                 denied="$repeat_denied"
