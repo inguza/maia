@@ -56,7 +56,7 @@ g			a token or group
 			glob pattern.
 '~a' a			assume, meaning that it is assumed to be in the command line (even if it is not) and
      			it is not injected to the command
-'!' a			not
+'!' g			not (not has precedence over &)
 '/' ... '/'		match whole token using regexp
 '<' ... '>'		match something of a type
 ... '=>' K		if preceding statement evaluates to true that implies K, where
