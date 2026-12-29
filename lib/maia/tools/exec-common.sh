@@ -1167,7 +1167,11 @@ _exec_parse_spec_iterative() {
             return 0
         fi
         local group_node parent_depth
-        _exec_ast_add repeat group "$frame_root" "${frame_minima[depth]}" "${frame_maxima[depth]}" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" group_node
+        if [[ "${frame_minima[depth]}" == 1 && "${frame_maxima[depth]}" == 1 ]]; then
+            group_node="$frame_root"
+        else
+            _exec_ast_add repeat group "$frame_root" "${frame_minima[depth]}" "${frame_maxima[depth]}" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" group_node
+        fi
         parent_depth="${frame_parents[depth]}"
         parent_token="${frame_parent_tokens[depth]}"
         flat_tokens[parent_token]="__EXEC_AST_NODE_${group_node}__"
@@ -1248,7 +1252,7 @@ _exec_eval_node() {
             fi
             index=$((index + 1))
             if [[ "$value" == '--' ]]; then
-                        implications[O]=true
+                _exec_apply_implications O "$implications_name" || return 2
             fi
             if [[ "$emit_output" == true ]]; then
                 _EXEC_MATCHED_OUTPUT+=("$value")
