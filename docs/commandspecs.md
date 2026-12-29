@@ -223,13 +223,13 @@ regardless of the number of options provided, because []... always evaluate to t
 Example 3:
 
 ```text
-cmd3 [ -R => R | -h ] <path>
+cmd3 [ -R => R | -h ]... => O <path>
 ```
 
-In the above example R is implied if option -R is used.
+In the above example R is implied if option -R is used and O is implied after all the arguments are checked.
 
+### Built in implications
 
-Built in implications
 'H'			within a group multiple short options are allowed as a group
 			-x | -y | -z matches -xyz, -xzy, -x -yz, ... and so on in ony order
 'O'			argument starting with dash treated as operand
