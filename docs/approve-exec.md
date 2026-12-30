@@ -32,7 +32,7 @@ A **direct command approval** allows a command invocation without the extra
 steps to first defining and granting a profile.
 
 Definitions, grants, and direct rules may be entered in either the Exec or
-Execdef approval tab. They are combined when MAIA determines which commands
+Execdef approval tab. They are combined when determining which commands
 are allowed.
 
 It is also possible to deny or declare a match for change proposal using the
@@ -138,6 +138,19 @@ date [-u --utc --universal] /\+.+/:exec
 ## Calling commands
 
 `command-exec` accepts one flat `command` string.
+
+### Recursive file access checks
+
+For recursive directory operands, the root or a descendant within the requested
+depth are checked against the file permissions. It does not enumerate descendants
+to see which paths currently exist, and it does not inspect symlinks inside the
+tree. As a result, a possible matching deny can filter the whole directory
+operand even when no existing descendant matches.
+
+For recursive directory checks it is important to know that symlinks encountered
+beneath that root are not checked. The command being run may follow those symlinks
+according to its own options, including to paths outside the workspace.
+File-access checks are policy checks, not a filesystem sandbox.
 
 When a rule matches, the command may be approved, denied or proposed.
 - If approved it runs with the approved arguments, including injected or
