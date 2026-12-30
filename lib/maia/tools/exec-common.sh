@@ -24,6 +24,8 @@ declare -gA _EXEC_IMPLICATION_ADDITIONS=() _EXEC_IMPLICATION_WITHDRAWALS=()
 declare -ga _EXEC_IMPLICATION_CHANGE_RECORDS=()
 _EXEC_TRACK_IMPLICATION_CHANGES=false
 _EXEC_LAST_NODE_MATCHED=false
+_EXEC_LAST_NODE_MATCH_COUNT=0
+_EXEC_PREVIOUS_NODE_MATCH_COUNT=0
 _EXEC_ACTIVE_CARDINALITY_GROUP=""
 _EXEC_PARSE_ITEM_CARDINALITY_ALLOWED=false
 declare -gA _EXEC_GROUP_CARDINALITY_COUNTS=()
@@ -675,8 +677,8 @@ _exec_emit_atom() {
     local denied_name="$5" filter_count_name="$6" filter_accepted_name="$7" emit_output="${8:-true}"
     local -n output="$output_name" implications="$implications_name"
     local -n denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
-    local mode=none recursive=nonrecursive status filtered=0 minimum=0 operation requested_operation file_decision file_rule recursive_deny_rule path policy_path checked_path absolute_path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status workspace_root recursive_scope recursive_tree recursive_denied symlink_found
-    local -a file_operations=() operation_paths=() recursive_paths=()
+    local mode=none recursive=nonrecursive status filtered=0 minimum=0 operation requested_operation file_decision file_rule recursive_deny_rule path policy_path checked_path absolute_path cache_key path_allowed rejected=0 accepted=0 message_file captured_message check_status workspace_root recursive_scope recursive_tree recursive_denied
+    local -a file_operations=() operation_paths=()
     if [[ "$type_name" == path || "$type_name" == path:* ]]; then
         if [[ -v implications[T] ]]; then
             recursive="${implications[T]}"
@@ -738,56 +740,23 @@ _exec_emit_atom() {
                 [[ "$policy_path" == . ]] || absolute_path+="$policy_path"
                 recursive_scope=false
                 recursive_tree=false
-                symlink_found=false
                 if [[ "$recursive" != nonrecursive ]]; then
                     recursive_scope=true
                     operation_paths=("$policy_path")
-                    if [[ -d "$absolute_path" ]]; then
-                        recursive_tree=true
-                        recursive_paths=()
-                        if ! approval_file_paths_within_depth recursive_paths "$absolute_path" "$recursive"; then
-                            printf '[ERROR] Unable to inspect recursive path: %s\n' "$path" >&2
-                            return 2
-                        fi
-                        for checked_path in "${recursive_paths[@]}"; do
-                            if [[ -L "$checked_path" ]]; then
-                                symlink_found=true
-                                break
-                            fi
-                        done
-                        operation_paths=()
-                        for checked_path in "${recursive_paths[@]}"; do
-                            if [[ "$checked_path" == "$workspace_root" ]]; then
-                                operation_paths+=(.)
-                            elif [[ "$workspace_root" == / ]]; then
-                                operation_paths+=("${checked_path#/}")
-                            else
-                                operation_paths+=("${checked_path#"$workspace_root"/}")
-                            fi
-                        done
-                    fi
+                    [[ -d "$absolute_path" ]] && recursive_tree=true
                 else
                     operation_paths=("$policy_path")
                 fi
                 path_allowed=true
-                recursive_denied="$symlink_found"
-                if [[ "$recursive_denied" == true ]]; then
-                    path_allowed=false
-                    if [[ "$mode" == filter ]]; then
-                        _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Cannot safely inspect a recursive path containing a symbolic link: $path")
-                    else
-                        denied=true
-                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Cannot safely inspect a recursive path containing a symbolic link: $path")
-                    fi
-                fi
+                recursive_denied=false
                 for requested_operation in "${file_operations[@]}"; do
                     [[ "$recursive_denied" == true || "$path_allowed" == false ]] && break
-                    # Recursive content access must reject a scope that can
-                    # reach any explicitly denied path. Listing is different:
-                    # denied files' presence/metadata remains visible, while
-                    # the per-path list checks below deny directories whose
-                    # own contents are denied.
-                    if [[ "$recursive_scope" == true && "$requested_operation" != list && -d "$absolute_path" ]] && approval_file_path_may_reach_denied "$policy_path" "$recursive" recursive_deny_rule; then
+                    # For reads and mutations, a possible deny anywhere in
+                    # the recursive scope filters the operand without
+                    # enumerating existing descendants. Listing is different:
+                    # denied files may still be listed as metadata, so check
+                    # the requested directory and its denied ancestors below.
+                    if [[ "$recursive_tree" == true && "$requested_operation" != list ]] && approval_file_path_may_reach_denied "$policy_path" "$recursive" recursive_deny_rule; then
                         recursive_denied=true
                         path_allowed=false
                         if [[ "$mode" == filter ]]; then
@@ -799,6 +768,17 @@ _exec_emit_atom() {
                         break
                     fi
                     if [[ "$recursive_tree" == true ]]; then
+                        if [[ "$requested_operation" == write || "$requested_operation" == append ]] && approval_file_path_may_reach_action readonly "$policy_path" "$recursive"; then
+                            recursive_denied=true
+                            path_allowed=false
+                            if [[ "$mode" == filter ]]; then
+                                _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Recursive access to $path may include a readonly path.")
+                            else
+                                denied=true
+                                _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path may include a readonly path.")
+                            fi
+                            break
+                        fi
                         case "$requested_operation" in
                             read) ;;
                             write|append)
@@ -1341,6 +1321,43 @@ _exec_parse_item() {
     output_ref="$node"
 }
 
+# Collect the literal argv values in an ensure/assume argument. Groups here
+# are syntax for an argv array, not match alternatives; reject matcher nodes.
+_exec_collect_literal_argv() {
+    local root="$1" types_name="$2" values_name="$3" children_name="$4" output_name="$5"
+    local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name" output_ref="$output_name"
+    local node child value
+    local -a pending=("$root") children=()
+    output_ref=()
+    while ((${#pending[@]} > 0)); do
+        node="${pending[${#pending[@]}-1]}"
+        unset 'pending[${#pending[@]}-1]'
+        pending=("${pending[@]}")
+        case "${ast_types_ref[node]}" in
+            atom)
+                value="${ast_values_ref[node]}"
+                _exec_literal_token "$value" || return 2
+                _exec_unescape_spec_literal "$value" value
+                output_ref+=("$value")
+                ;;
+            sequence|repeat)
+                if [[ "${ast_types_ref[node]}" == repeat && "${ast_values_ref[node]}" != group ]]; then
+                    return 2
+                fi
+                children=()
+                read -r -a children <<< "${ast_children_ref[node]}"
+                for ((child=${#children[@]}-1; child>=0; child--)); do
+                    pending+=("${children[child]}")
+                done
+                ;;
+            *)
+                return 2
+                ;;
+        esac
+    done
+    return 0
+}
+
 _exec_parse_item_atom() {
     local tokens_name="$1" index_name="$2" types_name="$3" values_name="$4" children_name="$5" minima_name="$6" maxima_name="$7" output_name="$8"
     local -n tokens="$tokens_name" index="$index_name" output="$output_name"
@@ -1375,8 +1392,8 @@ _exec_parse_item_atom() {
         _EXEC_PARSE_DETAIL="unexpanded group reached item parser: $token"
         return 2
     fi
-    case "$token" in
-        '~r'*)
+        case "$atom" in
+            '~r'*)
             [[ "$atom" =~ ^~r([[:alnum:]]*)$ ]] || return 2
             value="${BASH_REMATCH[1]}"
             _exec_ast_add remainder "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" node
@@ -1388,20 +1405,41 @@ _exec_parse_item_atom() {
             return 0
             ;;
         '~e'|'~ensure'|'~a'|'~assume')
+            local action_minimum="$minimum" action_maximum="$maximum" operand_node operation_node action_guarded=false
+            local -a action_tokens=() action_children=()
+            if [[ "$token" == "$atom" ]]; then
+                action_minimum=0
+                action_maximum=-1
+            else
+                action_guarded=true
+            fi
             (( index < ${#tokens[@]} )) || return 2
             value="${tokens[index]}"
             index=$((index + 1))
-            if [[ "$atom" == '~e' || "$atom" == '~ensure' ]]; then
-                _exec_literal_token "$value" || return 2
-                _exec_unescape_spec_literal "$value" value
-                _exec_ast_add ensure "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            if [[ "$value" =~ ^__EXEC_AST_NODE_([0-9]+)__$ ]]; then
+                operand_node="${BASH_REMATCH[1]}"
             else
-                # For now ~a applies to one literal token. Parse it as an atom
-                # child so evaluation can inject the virtual token and match it
-                # through the ordinary atom path.
-                _exec_literal_token "$value" || return 2
+                _exec_ast_add atom "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" operand_node
+            fi
+            if ! _exec_collect_literal_argv "$operand_node" "$types_name" "$values_name" "$children_name" action_tokens; then
+                _EXEC_PARSE_DETAIL="$atom requires a literal argument or a group of literal arguments"
+                return 2
+            fi
+            ((${#action_tokens[@]} > 0)) || return 2
+            for value in "${action_tokens[@]}"; do
                 _exec_ast_add atom "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" node
-                _exec_ast_add assume '' "$node" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+                action_children+=("$node")
+            done
+            if [[ "$atom" == '~e' || "$atom" == '~ensure' ]]; then
+                _exec_ast_add ensure "$action_guarded" "${action_children[*]}" "$action_minimum" "$action_maximum" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
+            else
+                (( index < ${#tokens[@]} )) || return 2
+                if ! _exec_parse_item "$tokens_name" "$index_name" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" operation_node; then
+                    _EXEC_PARSE_DETAIL="~assume requires an operation expression after its assumed argv"
+                    return 2
+                fi
+                action_children+=("$operation_node")
+                _exec_ast_add assume "${#action_tokens[@]}:$action_guarded" "${action_children[*]}" "$action_minimum" "$action_maximum" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
             fi
             return 0
             ;;
@@ -1635,7 +1673,7 @@ _exec_eval_conjunction_order() {
     local args_name="$7" index_name="$8" implications_name="$9" ensures_name="${10}" denied_name="${11}" filter_count_name="${12}" filter_accepted_name="${13}"
     local -n args_ref="$args_name" index_ref="$index_name" implications_ref="$implications_name" ensures_ref="$ensures_name"
     local child status child_end selected_end base_index child_path_count before_child_path_count record_start
-    local child_matched any_child_matched=false
+    local child_matched any_child_matched=false child_match_count maximum_match_count=0
     local -A base_implications=() merged_implications=() base_cardinality_counts=() merged_cardinality_counts=() child_cardinality_counts=()
     local -a children=() base_args=() base_virtual=() base_output=() selected_args=() selected_virtual=() selected_output=() child_output=() base_ensures=()
     local -a base_changes=() merged_changes=() child_changes=()
@@ -1671,6 +1709,8 @@ _exec_eval_conjunction_order() {
         _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
         status=$?
         child_matched="$_EXEC_LAST_NODE_MATCHED"
+        child_match_count="$_EXEC_LAST_NODE_MATCH_COUNT"
+        if (( child_match_count > maximum_match_count )); then maximum_match_count="$child_match_count"; fi
         if (( status != 0 )); then
             args_ref=("${base_args[@]}")
             _EXEC_MATCH_VIRTUAL=("${base_virtual[@]}")
@@ -1746,6 +1786,7 @@ _exec_eval_conjunction_order() {
         inserted_count=$((inserted_count + 1))
     done
     _EXEC_LAST_NODE_MATCHED="$any_child_matched"
+    _EXEC_LAST_NODE_MATCH_COUNT="$maximum_match_count"
     return 0
 }
 
@@ -1754,7 +1795,7 @@ _exec_eval_node() {
     local args_name="$7" index_name="$8" implications_name="$9" ensures_name="${10}" denied_name="${11}" filter_count_name="${12}" filter_accepted_name="${13}"
     local -n types="$types_name" values="$values_name" child_lists="$children_name" minima="$minima_name" maxima="$maxima_name"
     local -n args="$args_name" index="$index_name" implications="$implications_name" ensures="$ensures_name" denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
-    local child value type_name status item base_index best_index matched branch_denied best_denied repetitions maximum minimum start_index expression
+    local child value type_name status item base_index best_index matched branch_denied best_denied repetitions maximum minimum start_index expression child_match_count sequence_match_count previous_child_match_count branch_match_count selected_match_count=0 token_index
     local sequence_matched=false child_matched=false
     local -A base_implications=() best_implications=() merged_implications=()
     local -A saved_implication_additions=() saved_implication_withdrawals=() before_implication_additions=() before_implication_withdrawals=()
@@ -1763,6 +1804,7 @@ _exec_eval_node() {
     # Each node reports only its own match contribution. In particular, ensure
     # must not inherit a prior sibling's successful match state.
     _EXEC_LAST_NODE_MATCHED=false
+    _EXEC_LAST_NODE_MATCH_COUNT=0
     case "${types[node]}" in
         atom)
             if (( index >= ${#args[@]} )); then
@@ -1795,11 +1837,15 @@ _exec_eval_node() {
                 if (( status == 2 )); then
                     denied=true
                     _EXEC_LAST_NODE_MATCHED=true
+                    _EXEC_LAST_NODE_MATCH_COUNT=1
                     return 0
                 fi
                 _exec_emit_atom "$value" "$type_name" _EXEC_MATCHED_OUTPUT type_implications "$denied_name" "$filter_count_name" "$filter_accepted_name" "$emit_output"
                 status=$?
-                (( status == 0 )) && _EXEC_LAST_NODE_MATCHED=true
+                if (( status == 0 )); then
+                    _EXEC_LAST_NODE_MATCHED=true
+                    _EXEC_LAST_NODE_MATCH_COUNT=1
+                fi
                 return "$status"
             fi
             _exec_match_pattern "$item" "$value"
@@ -1818,6 +1864,7 @@ _exec_eval_node() {
                 _EXEC_MATCHED_OUTPUT+=("$value")
             fi
             _EXEC_LAST_NODE_MATCHED=true
+            _EXEC_LAST_NODE_MATCH_COUNT=1
             return 0
             ;;
         member_constraint)
@@ -1826,6 +1873,7 @@ _exec_eval_node() {
             _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
             status=$?
             child_matched="$_EXEC_LAST_NODE_MATCHED"
+            child_match_count="$_EXEC_LAST_NODE_MATCH_COUNT"
             if (( status != 0 )); then
                 return "$status"
             fi
@@ -1833,6 +1881,7 @@ _exec_eval_node() {
                 _EXEC_GROUP_CARDINALITY_COUNTS[$node]=$((value + 1))
             fi
             _EXEC_LAST_NODE_MATCHED="$child_matched"
+            _EXEC_LAST_NODE_MATCH_COUNT="$child_match_count"
             return 0
             ;;
         remainder)
@@ -1849,47 +1898,78 @@ _exec_eval_node() {
             fi
             index=$((index + 1))
             _EXEC_LAST_NODE_MATCHED=true
+            _EXEC_LAST_NODE_MATCH_COUNT=1
             return 0
             ;;
         ensure)
-            value="${values[node]}"
-            if (( index < ${#args[@]} )) && [[ "${args[index]}" == "$value" ]]; then
-                # The expected token is already at this position: accept it and
-                # consume it so it is not matched or emitted a second time.
-                index=$((index + 1))
+            minimum="${minima[node]}"
+            maximum="${maxima[node]}"
+            if [[ "${values[node]}" == true ]] && { (( _EXEC_PREVIOUS_NODE_MATCH_COUNT < minimum )) || { (( maximum >= 0 )) && (( _EXEC_PREVIOUS_NODE_MATCH_COUNT > maximum )); }; }; then
+                return 0
             fi
-            # Record the insertion point as well as the output token. If this
-            # ensure is in an alternative, another matching branch may consume
-            # more argv; the ensured token must still be merged into the
-            # selected branch's output at this position.
-            ensures+=("${#_EXEC_MATCHED_OUTPUT[@]}"$'\t'"$value")
-            _EXEC_MATCHED_OUTPUT+=("$value")
-            # Ensure affects the resulting command but is neutral for matching:
-            # it must not make an alternative or repetition count as matched.
+            local ensure_child ensure_value
+            local -a ensure_children=()
+            read -r -a ensure_children <<< "${child_lists[node]}"
+            for ensure_child in "${ensure_children[@]}"; do
+                ensure_value="${values[ensure_child]}"
+                if (( index < ${#args[@]} )) && [[ "${args[index]}" == "$ensure_value" ]]; then
+                    index=$((index + 1))
+                fi
+                ensures+=("${#_EXEC_MATCHED_OUTPUT[@]}"$'\t'"$ensure_value")
+                _EXEC_MATCHED_OUTPUT+=("$ensure_value")
+            done
             return 0
             ;;
         assume)
-            child="${child_lists[node]}"
-            value="${values[child]}"
-            # Insert a virtual argument into the stream being matched, but do
-            # not consume it here. The next spec item matches it normally,
-            # including any type and permission checks; after that, matching
-            # continues with the original argv at the same position. Virtual
-            # arguments are omitted from the command returned for execution.
-            _exec_insert_virtual_argument "$args_name" "$index" "$value" || return 2
-            return 0
+            minimum="${minima[node]}"
+            maximum="${maxima[node]}"
+            local assumed_count="${values[node]%%:*}" action_guarded="${values[node]#*:}"
+            if [[ "$action_guarded" == true ]] && { (( _EXEC_PREVIOUS_NODE_MATCH_COUNT < minimum )) || { (( maximum >= 0 )) && (( _EXEC_PREVIOUS_NODE_MATCH_COUNT > maximum )); }; }; then
+                return 0
+            fi
+            local operation_child saved_index saved_output
+            local -a assumed_argv=() saved_args_for_assume=() saved_virtual_for_assume=() saved_output_for_assume=() saved_paths_for_assume=()
+            local assumed_child
+            read -r -a ensure_children <<< "${child_lists[node]}"
+            for ((token_index=0; token_index<assumed_count; token_index++)); do
+                assumed_child="${ensure_children[token_index]}"
+                assumed_argv+=("${values[assumed_child]}")
+            done
+            operation_child="${ensure_children[assumed_count]}"
+            saved_index="$index"
+            saved_args_for_assume=("${args[@]}")
+            saved_virtual_for_assume=("${_EXEC_MATCH_VIRTUAL[@]}")
+            saved_output_for_assume=("${_EXEC_MATCHED_OUTPUT[@]}")
+            saved_paths_for_assume=("${_EXEC_MATCHED_PATHS[@]}")
+            args=("${assumed_argv[@]}")
+            _EXEC_MATCH_VIRTUAL=()
+            for ((token_index=0; token_index<${#assumed_argv[@]}; token_index++)); do _EXEC_MATCH_VIRTUAL+=(true); done
+            index=0
+            _EXEC_MATCHED_OUTPUT=()
+            _exec_eval_node "$operation_child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+            status=$?
+            args=("${saved_args_for_assume[@]}")
+            _EXEC_MATCH_VIRTUAL=("${saved_virtual_for_assume[@]}")
+            index="$saved_index"
+            _EXEC_MATCHED_OUTPUT=("${saved_output_for_assume[@]}")
+            _EXEC_MATCHED_PATHS=("${saved_paths_for_assume[@]}")
+            _EXEC_LAST_NODE_MATCHED=false
+            _EXEC_LAST_NODE_MATCH_COUNT=0
+            return "$status"
             ;;
         effect)
             child="${child_lists[node]}"
             _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
             status=$?
             child_matched="$_EXEC_LAST_NODE_MATCHED"
+            child_match_count="$_EXEC_LAST_NODE_MATCH_COUNT"
             if (( status != 0 )); then
                 return "$status"
             fi
             expression="${values[node]}"
             _exec_apply_implications "$expression" "$implications_name" || return 2
             _EXEC_LAST_NODE_MATCHED="$child_matched"
+            _EXEC_LAST_NODE_MATCH_COUNT="$child_match_count"
             return 0
             ;;
         negate)
@@ -1927,6 +2007,7 @@ _exec_eval_node() {
             _exec_copy_implications saved_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
             if (( status == 1 )); then
                 _EXEC_LAST_NODE_MATCHED=true
+                _EXEC_LAST_NODE_MATCH_COUNT=1
                 return 0
             fi
             if (( status == 2 )); then
@@ -1937,13 +2018,20 @@ _exec_eval_node() {
             ;;
         sequence)
             sequence_matched=false
+            sequence_match_count=0
+            previous_child_match_count=0
             for child in ${child_lists[node]}; do
+                _EXEC_PREVIOUS_NODE_MATCH_COUNT="$previous_child_match_count"
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
                 status=$?
                 (( status == 0 )) || return "$status"
+                child_match_count="$_EXEC_LAST_NODE_MATCH_COUNT"
+                previous_child_match_count="$child_match_count"
+                sequence_match_count=$((sequence_match_count + child_match_count))
                 [[ "$_EXEC_LAST_NODE_MATCHED" == true ]] && sequence_matched=true
             done
             _EXEC_LAST_NODE_MATCHED="$sequence_matched"
+            _EXEC_LAST_NODE_MATCH_COUNT="$sequence_match_count"
             return 0
             ;;
         conjunction)
@@ -2003,6 +2091,7 @@ _exec_eval_node() {
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$branch_index_var" "$branch_implications_var" "$branch_ensures_var" "$branch_denied_var" "$branch_filter_count_var" "$branch_filter_accepted_var"
                 status=$?
                 branch_matched="$_EXEC_LAST_NODE_MATCHED"
+                branch_match_count="$_EXEC_LAST_NODE_MATCH_COUNT"
                 if (( status == 2 )); then
                     local -a failed_branch_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:base_denial_count}")
                     _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
@@ -2059,6 +2148,7 @@ _exec_eval_node() {
                         if [[ "$base_denied" != true && "$branch_denied_ref" != true ]]; then
                             if [[ "$any_permitted" != true || "$branch_index_ref" -gt "$selected_index" ]]; then
                                 selected_index="$branch_index_ref"
+                                selected_match_count="$branch_match_count"
                                 selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
                                 selected_paths=("${_EXEC_MATCHED_PATHS[@]}")
                                 selected_ensures=("${branch_ensures_ref[@]}")
@@ -2072,6 +2162,7 @@ _exec_eval_node() {
                             any_permitted=true
                         elif [[ "$any_permitted" != true && ( "$selected_branch" != true || "$branch_index_ref" -gt "$selected_index" ) ]]; then
                             selected_index="$branch_index_ref"
+                            selected_match_count="$branch_match_count"
                             selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
                             selected_ensures=("${branch_ensures_ref[@]}")
                             selected_args=("${args[@]}")
@@ -2106,10 +2197,12 @@ _exec_eval_node() {
                     _EXEC_MATCHED_OUTPUT=("${neutral_output[@]}")
                     ensures=("${merged_ensures[@]}")
                     _EXEC_LAST_NODE_MATCHED=false
+                    _EXEC_LAST_NODE_MATCH_COUNT=0
                     return 0
                 fi
                 ensures=("${base_ensures[@]}")
                 _EXEC_LAST_NODE_MATCHED=false
+                _EXEC_LAST_NODE_MATCH_COUNT=0
                 return 1
             fi
             # Alternatives are independent: retain implications and ensures
@@ -2160,6 +2253,7 @@ _exec_eval_node() {
             filter_count="$selected_filter_count"
             filter_accepted="$selected_filter_accepted"
             _EXEC_LAST_NODE_MATCHED=true
+            _EXEC_LAST_NODE_MATCH_COUNT="$selected_match_count"
             if [[ "$base_denied" == true || "$any_permitted" != true ]]; then
                 denied=true
                 _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}" "${merged_denial_messages[@]}")
@@ -2315,6 +2409,7 @@ _exec_eval_node() {
             else
                 _EXEC_LAST_NODE_MATCHED=false
             fi
+            _EXEC_LAST_NODE_MATCH_COUNT="$repetitions"
             return 0
             ;;
         *)
@@ -2554,7 +2649,7 @@ exec_approval_decision() {
         candidate_recursive_deny=false
         if (( status == 3 )); then
             for message in "${candidate_messages[@]}"; do
-                if [[ "$message" == "[ERROR] Recursive access to "* || "$message" == "[ERROR] Cannot safely inspect a recursive path containing a symbolic link:"* ]]; then
+                if [[ "$message" == "[ERROR] Recursive access to "* || "$message" == "[WARNING] Recursive access to "* ]]; then
                     candidate_recursive_deny=true
                     break
                 fi

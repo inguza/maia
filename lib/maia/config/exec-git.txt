@@ -53,4 +53,4 @@ git pull => T [-q | --quiet | --rebase | --ff-only | --ff | --no-ff]... [<operan
 
 git push => T [-q | --quiet]... [<operand>]... ~a . <path:write>:define git-push:push
 
-git fetch => T [-q | --quiet | -f | --force | -t | --tags | -n | --no-tags | --stdin]... [<operand>]... ~a <path:write>:define git-fetch:write+network
+git fetch => T [-q | --quiet | -f | --force | -t | --tags | -n | --no-tags | --stdin]... [<operand>]... ~a . <path:write>:define git-fetch:write+network

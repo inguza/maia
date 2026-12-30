@@ -141,16 +141,17 @@ date [-u --utc --universal] /\+.+/:exec
 
 ### Recursive file access checks
 
-For recursive directory operands, the root or a descendant within the requested
-depth are checked against the file permissions. It does not enumerate descendants
-to see which paths currently exist, and it does not inspect symlinks inside the
-tree. As a result, a possible matching deny can filter the whole directory
-operand even when no existing descendant matches.
-
-For recursive directory checks it is important to know that symlinks encountered
-beneath that root are not checked. The command being run may follow those symlinks
-according to its own options, including to paths outside the workspace.
-File-access checks are policy checks, not a filesystem sandbox.
+For recursive directory operands used to read file contents or write files,
+permissions are checked against the root and applicable rules for paths within
+the requested depth. Descendants are not enumerated. If a deny rule could match
+the root or a descendant within that depth, the recursive operand may be
+rejected even when no existing descendant matches. Listing is different: a
+denied file may still be listed as metadata, so listing checks apply to the
+requested directory and denied ancestors rather than treating any possible
+denied descendant as a denial of the whole listing. Symlinks inside the
+directory are not inspected; the command may follow them according to its own
+options, including to paths outside the workspace. File-access checks are
+policy checks, not a filesystem sandbox.
 
 When a rule matches, the command may be approved, denied or proposed.
 - If approved it runs with the approved arguments, including injected or

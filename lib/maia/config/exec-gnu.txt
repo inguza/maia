@@ -4,14 +4,12 @@ date [-d <operand> --date=/.*/ -u --utc --universal] [<operand>]...:define util-
 <option> | -A /[0-9]+/ | -B /[0-9]+/:type grep-other-options
 -R#0..0 | -r#0..0 | --recursive#0..0 | --dereference-recursive#0..0 | <grep-other-options>:type nonrecursive-grep-options
 { -R | -r | --recursive | --dereference-recursive }#1..:type recursive-grep-options
-grep { ~e -E | <recursive-grep-options> }... => T [ -- => O ] <operand> <path:read>...:define util-grep
-grep { ~e -E | <recursive-grep-options> }... => T [ -- => O ] <operand> ~a . <path:read>:define util-grep
+grep { ~e -E | <recursive-grep-options> }... => T [ -- => O ] <operand> [<path:read>]... ~a#0..0 . <path:read>:define util-grep
 grep [ ~e -E | <nonrecursive-grep-options> ]... [ -- => O ] <operand> [<path:read>]...:define util-grep
 
 -daystart | -d | -depth | -maxdepth /[0-9]+/ | -mindepth /[0-9]+/ | -xdev | -amin /[0-9]+/ | -anewer <operand> | -cmin /[0-9]+/ | -cnewer <operand> | -ctime /[0-9]+/ | -empty | -executable | -false | -iname <operand> | -ipath <operand> | -mmin /[0-9]+/ | -mtime /[0-9]+/ | -name <operand> | -newer <operand> | -path <operand> | -perm <operand> | -readable | -samefile <operand> | -size <operand> | -true | -used /[0-9]+/ | -writable | -ls | -print | -print0 | -printf <operand> | -prune | -quit:type find-option
 
-find => T ~e -P <path:list>... [ <find-option> ]...:define util-find
-find => T ~e -P ~a . <path:list> [ <find-option> ]...:define util-find
+find => T ~e -P [<path:list>]... ~a#0..0 . <path:list> [ <find-option> ]...:define util-find
 
 ls => T1 [-B | -l | --time-style=long-iso | -d | -f | -G | -h | -o | -t | -r | -U | -1]... [--] [<path:list>]...:define util-ls
 

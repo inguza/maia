@@ -52,11 +52,12 @@ g			a token or group
 ... ...			and (order matters, first ... must precede directly before second ...)
 '-'.   			match short option token literaly
 '--'str			match long option token literaly
-'~ensure' a		ensure, meaning that if ... does not match a token, ... is injected to the command,
-    			if matched it is accepted. This mean that ... should be a literal string not a regexp or
-			glob pattern.
-'~assume' a		assume, meaning that it is assumed to be in the command line (even if it is not) and
-     			it is not injected to the command
+'~ensure' g		ensure each literal argv in g: if the next command token matches it, accept it;
+			otherwise inject it into the command.
+'~assume' g g		assume the literal argv in the first g and apply the second g as operations to
+			those virtual arguments; they are not injected into the command.
+'~ensure#'n'..'m g	apply ensure only when the immediately preceding item matched n to m times
+'~assume#'n'..'m g g	apply assume only when the immediately preceding item matched n to m times
 '!' g			not (not has precedence over &)
 '/' ... '/'		match whole token using regexp
 '<' ... '>'		match something of a type
@@ -70,6 +71,15 @@ str'#'n'..'m		match n to m (inclusive) times, n and m are optional
 ```
 
 `~e` is an alias for `~ensure`, and `~a` is an alias for `~assume`; each pair has identical semantics.
+
+Ensure and assume are unconditional when written without a cardinality suffix; their default range is
+`0..infinity`. With an explicit suffix, the range guards the action using the immediately preceding
+item's successful match count. For example, `~assume#0..0` applies only when that item matched zero
+times, making it suitable for a fallback. The action itself contributes zero matches. An ensure
+argument may be a literal or a group of literals, flattened into argv values. Assume takes two
+arguments: literal argv values to treat as virtual input, and an operation expression to evaluate
+against those values. The operation expression cannot consume the real command arguments beyond the
+assumed values.
 
 Notes:
 
