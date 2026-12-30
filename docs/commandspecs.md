@@ -403,13 +403,14 @@ See it as the ... is inserted to the resulting command if it is not there in the
 
 ### Assumed
 
-The `~a ...` syntax is powerful, but requires some extra thinking to understand what it means.
-What it does is to declare that ... is there even if it is not. To the parser, it is there, but it will not
-end up in the resulting command line.
+The `~a ... ...` syntax is powerful, but requires some extra thinking to understand what it means.
+What it does is to declare that the first `...` is there in the command line even if it is not. To the parser,
+it is there, but it will not end up in the resulting command line. The second `...` is an extra item inserted
+to the parser.
 
-See it as the ... is inserted to the parser command line before processing elements further. The parser first
-parse those virtual characters (that do not end up in the resulting command) before parsing the real characters
-(that will be in the resulting command).
+See it as the `...` is inserted virtually to the command line and the second is inserted into the parser
+string, before processing elements further. The parser first parse those virtual characters (that do not end up in
+the resulting command) before parsing the real characters (that will be in the resulting command).
 
 ### Operand
 
