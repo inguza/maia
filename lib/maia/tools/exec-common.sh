@@ -23,6 +23,31 @@ _EXEC_PARSE_TEMP_SERIAL=0
 declare -gA _EXEC_IMPLICATION_ADDITIONS=() _EXEC_IMPLICATION_WITHDRAWALS=()
 declare -ga _EXEC_IMPLICATION_CHANGE_RECORDS=()
 _EXEC_TRACK_IMPLICATION_CHANGES=false
+_EXEC_LAST_NODE_MATCHED=false
+_EXEC_ACTIVE_CARDINALITY_GROUP=""
+_EXEC_PARSE_ITEM_CARDINALITY_ALLOWED=false
+declare -gA _EXEC_GROUP_CARDINALITY_COUNTS=()
+
+_exec_unescape_spec_literal() {
+    local input="$1" output_name="$2" index=0 char next output=""
+    local -n output_ref="$output_name"
+    while (( index < ${#input} )); do
+        char="${input:index:1}"
+        if [[ "$char" == $'\\' ]] && (( index + 1 < ${#input} )); then
+            next="${input:index+1:1}"
+            case "$next" in
+                '<'|'>'|'['|']'|'{'|'}'|'#'|'.'|'/'|'|'|'&'|'!'|'~'|'-'|':'|$'\\')
+                    output+="$next"
+                    index=$((index + 2))
+                    continue
+                    ;;
+            esac
+        fi
+        output+="$char"
+        index=$((index + 1))
+    done
+    output_ref="$output"
+}
 
 _exec_literal_token() {
     local value="$1"
@@ -33,7 +58,7 @@ _exec_literal_token() {
 }
 
 _exec_match_pattern() {
-    local pattern="$1" value="$2" regex status
+    local pattern="$1" value="$2" regex status literal_pattern
     if [[ "$pattern" == /*/ && ${#pattern} -ge 2 ]]; then
         regex="${pattern:1:${#pattern}-2}"
         if [[ "$value" =~ ^(${regex})$ ]]; then
@@ -46,7 +71,8 @@ _exec_match_pattern() {
             return 1
         fi
     fi
-    if [[ "$value" == "$pattern" ]]; then
+    _exec_unescape_spec_literal "$pattern" literal_pattern
+    if [[ "$value" == "$literal_pattern" ]]; then
         return 0
     fi
     return 1
@@ -885,7 +911,7 @@ _exec_insert_virtual_argument() {
 # token instead of being interpreted as a short-option bundle.
 _exec_ast_has_literal() {
     local root="$1" token="$2" types_name="$3" values_name="$4" children_name="$5"
-    local -n node_types="$types_name" node_values="$values_name" node_children="$children_name"
+    local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name"
     local node child
     local -a pending=() children=()
     pending=("$root")
@@ -893,13 +919,15 @@ _exec_ast_has_literal() {
         node="${pending[${#pending[@]}-1]}"
         unset 'pending[${#pending[@]}-1]'
         pending=("${pending[@]}")
-        if [[ "${node_types[node]}" == atom && "${node_values[node]}" == "$token" ]]; then
-            if _exec_literal_token "${node_values[node]}"; then
+        if [[ "${ast_types_ref[node]}" == atom ]] && _exec_literal_token "${ast_values_ref[node]}"; then
+            local literal_value
+            _exec_unescape_spec_literal "${ast_values_ref[node]}" literal_value
+            if [[ "$literal_value" == "$token" ]]; then
                 return 0
             fi
         fi
         children=()
-        read -r -a children <<< "${node_children[node]}"
+        read -r -a children <<< "${ast_children_ref[node]}"
         for child in "${children[@]}"; do
             pending+=("$child")
         done
@@ -983,28 +1011,228 @@ _exec_ast_add() {
     maxima+=("$maximum")
 }
 
-_exec_repetition_bounds() {
-    local token="$1" atom_name="$2" minimum_name="$3" maximum_name="$4" atom_value minimum_value=1 maximum_value=1
-    local -n atom_ref="$atom_name" minimum_ref="$minimum_name" maximum_ref="$maximum_name"
-    atom_value="$token"
-    if [[ "$token" == *'...' ]]; then
-        atom_value="${token%'...'}"
-        maximum_value=-1
-    elif [[ "$token" =~ ^(.*)#([0-9]*)\.\.([0-9]*)$ ]]; then
-        atom_value="${BASH_REMATCH[1]}"
-        minimum_value="${BASH_REMATCH[2]}"
-        maximum_value="${BASH_REMATCH[3]}"
-        if [[ -z "$minimum_value" ]]; then
-            minimum_value=0
+# Convert atom cardinalities in a group into group-scoped constraints. These
+# are counted by the enclosing group's repeated match, not greedily consumed
+# as a separate repetition of the atom.
+_exec_prepare_group_cardinalities() {
+    local root="$1" depth="$2" types_name="$3" values_name="$4" children_name="$5" count_name="$6"
+    local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name" count_ref="$count_name"
+    local node child
+    local -a pending=() children=()
+    count_ref=0
+    # Top-level atom suffixes are ordinary repetitions. They become scoped
+    # cardinality constraints only while preparing a group body.
+    (( depth > 0 )) || return 0
+    pending=("$root")
+    while ((${#pending[@]} > 0)); do
+        node="${pending[${#pending[@]}-1]}"
+        unset 'pending[${#pending[@]}-1]'
+        pending=("${pending[@]}")
+        if [[ "${ast_types_ref[node]}" == member_constraint ]]; then
+            count_ref=$((count_ref + 1))
+            continue
         fi
-        if [[ -z "$maximum_value" ]]; then
-            maximum_value=-1
+        if [[ "${ast_types_ref[node]}" == repeat && "${ast_values_ref[node]}" == token ]]; then
+            child="${ast_children_ref[node]}"
+            if [[ "${ast_types_ref[child]}" != atom ]]; then
+                _EXEC_PARSE_DETAIL="cardinality constraints may only be applied to atoms"
+                return 2
+            fi
+            ast_types_ref[node]=member_constraint
+            ast_values_ref[node]=""
+            count_ref=$((count_ref + 1))
+            continue
         fi
-        if [[ "$maximum_value" != -1 ]] && (( 10#$minimum_value > 10#$maximum_value )); then
+        # A nested group is prepared in its own parser frame and must not be
+        # mistaken for a direct member of this group's cardinality scope.
+        if [[ "${ast_types_ref[node]}" == repeat && "${ast_values_ref[node]}" == group ]]; then
+            continue
+        fi
+        children=()
+        read -r -a children <<< "${ast_children_ref[node]}"
+        for child in "${children[@]}"; do
+            pending+=("$child")
+        done
+    done
+    return 0
+}
+
+# Flatten alternatives that are wrapped only by a single-occurrence group.
+# This makes a choice nested in another choice part of the same alternative
+# set, while retaining conjunctions, sequences, effects, and repeated groups.
+_exec_flatten_alternative_groups() {
+    local root="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6"
+    local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name" ast_minima_ref="$minima_name" ast_maxima_ref="$maxima_name"
+    local node child grandchild group_child
+    local -a pending=() children=() flattened=() nested_children=()
+    pending=("$root")
+    while ((${#pending[@]} > 0)); do
+        node="${pending[${#pending[@]}-1]}"
+        unset 'pending[${#pending[@]}-1]'
+        pending=("${pending[@]}")
+        children=()
+        read -r -a children <<< "${ast_children_ref[node]}"
+        if [[ "${ast_types_ref[node]}" == alternative ]]; then
+            flattened=()
+            for child in "${children[@]}"; do
+                group_child=""
+                if [[ "${ast_types_ref[child]}" == alternative ]]; then
+                    group_child="$child"
+                elif [[ "${ast_types_ref[child]}" == repeat && "${ast_values_ref[child]}" == group && "${ast_minima_ref[child]}" == 1 && "${ast_maxima_ref[child]}" == 1 ]]; then
+                    group_child="${ast_children_ref[child]}"
+                    if [[ "${ast_types_ref[group_child]}" != alternative && "${ast_types_ref[group_child]}" != member_constraint ]]; then
+                        group_child=""
+                    fi
+                fi
+                if [[ -n "$group_child" && "${ast_types_ref[group_child]}" == alternative ]]; then
+                    nested_children=()
+                    read -r -a nested_children <<< "${ast_children_ref[group_child]}"
+                    flattened+=("${nested_children[@]}")
+                elif [[ -n "$group_child" && "${ast_types_ref[group_child]}" == member_constraint ]]; then
+                    # A single-occurrence wrapper introduced around a named
+                    # type is transparent to the surrounding alternative set.
+                    # Lift its constrained group member so the containing
+                    # repeated group counts it across its own iterations.
+                    flattened+=("$group_child")
+                else
+                    flattened+=("$child")
+                fi
+            done
+            ast_children_ref[node]="${flattened[*]}"
+            children=("${flattened[@]}")
+        fi
+        for grandchild in "${children[@]}"; do
+            pending+=("$grandchild")
+        done
+    done
+}
+
+_exec_validate_group_cardinality_scopes() {
+    local root="$1" types_name="$2" values_name="$3" children_name="$4"
+    local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name"
+    local node depth child child_depth
+    local -a pending_nodes=("$root") pending_depths=(0) children=()
+    while ((${#pending_nodes[@]} > 0)); do
+        node="${pending_nodes[${#pending_nodes[@]}-1]}"
+        depth="${pending_depths[${#pending_depths[@]}-1]}"
+        unset 'pending_nodes[${#pending_nodes[@]}-1]' 'pending_depths[${#pending_depths[@]}-1]'
+        pending_nodes=("${pending_nodes[@]}")
+        pending_depths=("${pending_depths[@]}")
+        if [[ "${ast_types_ref[node]}" == member_constraint ]] && (( depth == 0 )); then
+            _EXEC_PARSE_DETAIL="item cardinality is only allowed within a group"
             return 2
         fi
+        child_depth="$depth"
+        if [[ "${ast_types_ref[node]}" == repeat && "${ast_values_ref[node]}" == group ]]; then
+            child_depth=$((depth + 1))
+        fi
+        children=()
+        read -r -a children <<< "${ast_children_ref[node]}"
+        for child in "${children[@]}"; do
+            pending_nodes+=("$child")
+            pending_depths+=("$child_depth")
+        done
+    done
+    return 0
+}
+
+_exec_collect_group_cardinality_members() {
+    local root="$1" types_name="$2" values_name="$3" children_name="$4" output_name="$5"
+    local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name" members_ref="$output_name"
+    local node child
+    local -a pending=() children=()
+    members_ref=()
+    pending=("$root")
+    while ((${#pending[@]} > 0)); do
+        node="${pending[${#pending[@]}-1]}"
+        unset 'pending[${#pending[@]}-1]'
+        pending=("${pending[@]}")
+        if [[ "${ast_types_ref[node]}" == member_constraint ]]; then
+            members_ref+=("$node")
+            continue
+        fi
+        if [[ "${ast_types_ref[node]}" == repeat && "${ast_values_ref[node]}" == group ]]; then
+            continue
+        fi
+        children=()
+        read -r -a children <<< "${ast_children_ref[node]}"
+        for child in "${children[@]}"; do
+            pending+=("$child")
+        done
+    done
+}
+
+# Add successful cardinality-member matches from one independently evaluated
+# branch to the counts already accumulated from other successful branches.
+_exec_add_group_cardinality_deltas() {
+    local base_name="$1" branch_name="$2" total_name="$3" key delta
+    local -n base_ref="$base_name" branch_ref="$branch_name" total_ref="$total_name"
+    for key in "${!branch_ref[@]}"; do
+        delta=$(( ${branch_ref[$key]:-0} - ${base_ref[$key]:-0} ))
+        if (( delta > 0 )); then
+            total_ref[$key]=$(( ${total_ref[$key]:-0} + delta ))
+        fi
+    done
+}
+
+_exec_repetition_bounds() {
+    local token="$1" atom_name="$2" minimum_name="$3" maximum_name="$4"
+    local atom_value minimum_value=1 maximum_value=1 index=0 char suffix candidate_hash=-1
+    local -a escaped=()
+    local -n atom_ref="$atom_name" minimum_ref="$minimum_name" maximum_ref="$maximum_name"
+    atom_value="$token"
+
+    # Track escaped characters so control-looking text such as foo\\#2..2
+    # remains a literal, while an unescaped suffix is repetition syntax.
+    while (( index < ${#token} )); do
+        char="${token:index:1}"
+        if [[ "$char" == $'\\' ]] && (( index + 1 < ${#token} )); then
+            escaped[index+1]=1
+            index=$((index + 2))
+        else
+            index=$((index + 1))
+        fi
+    done
+
+    if (( ${#token} >= 3 )); then
+        index=$((${#token} - 3))
+        if [[ "${token:index:3}" == '...' && -z "${escaped[index]:-}" && -z "${escaped[index+1]:-}" && -z "${escaped[index+2]:-}" ]]; then
+            atom_value="${token:0:index}"
+            maximum_value=-1
+        fi
     fi
+
+    if [[ "$atom_value" == "$token" ]]; then
+        for ((index=0; index<${#token}; index++)); do
+            [[ "${token:index:1}" == '#' && -z "${escaped[index]:-}" ]] || continue
+            suffix="${token:index}"
+            if [[ "$suffix" =~ ^#([0-9]*)\.\.([0-9]*)$ ]]; then
+                candidate_hash="$index"
+                minimum_value="${BASH_REMATCH[1]}"
+                maximum_value="${BASH_REMATCH[2]}"
+            fi
+        done
+        if (( candidate_hash >= 0 )); then
+            atom_value="${token:0:candidate_hash}"
+            if [[ -z "$minimum_value" ]]; then minimum_value=0; fi
+            if [[ -z "$maximum_value" ]]; then maximum_value=-1; fi
+            # The two range dots must themselves be unescaped.
+            local dots_index=$((candidate_hash + 1)) digit_end
+            while (( dots_index < ${#token} )) && [[ "${token:dots_index:1}" =~ [0-9] ]]; do
+                dots_index=$((dots_index + 1))
+            done
+            if [[ -n "${escaped[dots_index]:-}" || -n "${escaped[dots_index+1]:-}" ]]; then
+                atom_value="$token"
+                minimum_value=1
+                maximum_value=1
+            fi
+        fi
+    fi
+
     if [[ -z "$atom_value" ]]; then
+        return 2
+    fi
+    if [[ "$maximum_value" != -1 ]] && (( 10#$minimum_value > 10#$maximum_value )); then
         return 2
     fi
     atom_ref="$atom_value"
@@ -1117,7 +1345,7 @@ _exec_parse_item_atom() {
             [[ "$atom" =~ ^~r([[:alnum:]]*)$ ]] || return 2
             value="${BASH_REMATCH[1]}"
             _exec_ast_add remainder "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" node
-            if [[ "$minimum" == 1 && "$maximum" == 1 ]]; then
+            if [[ "$token" == "$atom" ]]; then
                 output="$node"
             else
                 _exec_ast_add repeat token "$node" "$minimum" "$maximum" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
@@ -1130,6 +1358,7 @@ _exec_parse_item_atom() {
             index=$((index + 1))
             if [[ "$token" == '~e' ]]; then
                 _exec_literal_token "$value" || return 2
+                _exec_unescape_spec_literal "$value" value
                 _exec_ast_add ensure "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
             else
                 # For now ~a applies to one literal token. Parse it as an atom
@@ -1159,7 +1388,7 @@ _exec_parse_item_atom() {
                         ;;
                 esac
             fi
-            if [[ "$minimum" == 1 && "$maximum" == 1 ]]; then
+            if [[ "$token" == "$atom" ]]; then
                 _exec_ast_add atom "$atom" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
             else
                 local atom_node
@@ -1236,9 +1465,9 @@ _exec_parse_spec() {
 _exec_parse_spec_iterative() {
     local source_name="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6" root_name="$7"
     local -n source_tokens="$source_name" root_ref="$root_name"
-    local -a flat_tokens=() frame_starts=() frame_ends=() frame_positions=() frame_parents=() frame_parent_tokens=() frame_minima=() frame_maxima=()
+    local -a flat_tokens=() frame_starts=() frame_ends=() frame_positions=() frame_parents=() frame_parent_tokens=() frame_minima=() frame_maxima=() frame_explicit=()
     local -a child_tokens=() parse_tokens=()
-    local depth=0 position end token atom minimum maximum open close body child_name child_end parent_token node frame_root parse_index
+    local depth=0 position end token atom minimum maximum open close body child_name child_end parent_token node frame_root parse_index group_explicit
     flat_tokens=("${source_tokens[@]}")
     frame_starts=(0)
     frame_ends=("${#flat_tokens[@]}")
@@ -1247,6 +1476,7 @@ _exec_parse_spec_iterative() {
     frame_parent_tokens=(-1)
     frame_minima=(0)
     frame_maxima=(1)
+    frame_explicit=(false)
     while (( depth >= 0 )); do
         position="${frame_positions[depth]}"
         end="${frame_ends[depth]}"
@@ -1260,6 +1490,8 @@ _exec_parse_spec_iterative() {
             open="${atom:0:1}"
             close="${atom: -1}"
             if [[ ( "$open" == '[' && "$close" == ']' ) || ( "$open" == '{' && "$close" == '}' ) ]]; then
+                group_explicit=false
+                [[ "$atom" == "$token" ]] || group_explicit=true
                 body="${atom:1:${#atom}-2}"
                 if [[ "$atom" == "$token" ]]; then
                     if [[ "$open" == '[' ]]; then minimum=0; maximum=1; else minimum=1; maximum=1; fi
@@ -1284,6 +1516,7 @@ _exec_parse_spec_iterative() {
                 frame_parent_tokens[depth]="$position"
                 frame_minima[depth]="$minimum"
                 frame_maxima[depth]="$maximum"
+                frame_explicit[depth]="$group_explicit"
             fi
             continue
         fi
@@ -1295,6 +1528,11 @@ _exec_parse_spec_iterative() {
         done
         parse_index=0
         frame_root=""
+        if (( depth > 0 )); then
+            _EXEC_PARSE_ITEM_CARDINALITY_ALLOWED=true
+        else
+            _EXEC_PARSE_ITEM_CARDINALITY_ALLOWED=false
+        fi
         if ((${#parse_tokens[@]} == 0)); then
             _EXEC_PARSE_DETAIL="empty specification fragment"
             return 2
@@ -1303,6 +1541,11 @@ _exec_parse_spec_iterative() {
             if [[ -z "$_EXEC_PARSE_DETAIL" ]]; then
                 _EXEC_PARSE_DETAIL="could not parse specification fragment"
             fi
+            return 2
+        fi
+        _exec_flatten_alternative_groups "$frame_root" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name"
+        local frame_cardinality_count=0
+        if ! _exec_prepare_group_cardinalities "$frame_root" "$depth" "$types_name" "$values_name" "$children_name" frame_cardinality_count; then
             return 2
         fi
         if (( parse_index != ${#parse_tokens[@]} )); then
@@ -1325,16 +1568,26 @@ _exec_parse_spec_iterative() {
             return 2
         fi
         if (( depth == 0 )); then
+            if ! _exec_validate_group_cardinality_scopes "$frame_root" "$types_name" "$values_name" "$children_name"; then
+                return 2
+            fi
             root_ref="$frame_root"
             return 0
         fi
         local group_node parent_depth
-        if [[ "${frame_minima[depth]}" == 1 && "${frame_maxima[depth]}" == 1 ]]; then
+        parent_depth="${frame_parents[depth]}"
+        if [[ "${frame_explicit[depth]}" == true && "$parent_depth" -gt 0 ]]; then
+            # A suffixed group used inside another group is a constrained member
+            # of that enclosing group. Evaluate one group match per enclosing
+            # iteration; the suffix bounds count successful member matches.
+            local group_match_node
+            _exec_ast_add repeat group "$frame_root" 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" group_match_node
+            _exec_ast_add member_constraint '' "$group_match_node" "${frame_minima[depth]}" "${frame_maxima[depth]}" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" group_node
+        elif [[ "${frame_minima[depth]}" == 1 && "${frame_maxima[depth]}" == 1 ]] && (( frame_cardinality_count == 0 )); then
             group_node="$frame_root"
         else
             _exec_ast_add repeat group "$frame_root" "${frame_minima[depth]}" "${frame_maxima[depth]}" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" group_node
         fi
-        parent_depth="${frame_parents[depth]}"
         parent_token="${frame_parent_tokens[depth]}"
         flat_tokens[parent_token]="__EXEC_AST_NODE_${group_node}__"
         depth=$((depth - 1))
@@ -1347,7 +1600,8 @@ _exec_eval_conjunction_order() {
     local args_name="$7" index_name="$8" implications_name="$9" ensures_name="${10}" denied_name="${11}" filter_count_name="${12}" filter_accepted_name="${13}"
     local -n args_ref="$args_name" index_ref="$index_name" implications_ref="$implications_name" ensures_ref="$ensures_name"
     local child status child_end selected_end base_index child_path_count before_child_path_count record_start
-    local -A base_implications=() merged_implications=()
+    local child_matched any_child_matched=false
+    local -A base_implications=() merged_implications=() base_cardinality_counts=() merged_cardinality_counts=() child_cardinality_counts=()
     local -a children=() base_args=() base_virtual=() base_output=() selected_args=() selected_virtual=() selected_output=() child_output=() base_ensures=()
     local -a base_changes=() merged_changes=() child_changes=()
     local selected_output_is_path=false child_output_is_path=false item
@@ -1359,6 +1613,8 @@ _exec_eval_conjunction_order() {
     base_ensures=("${ensures_ref[@]}")
     _exec_copy_implications "$implications_name" base_implications
     base_changes=("${_EXEC_IMPLICATION_CHANGE_RECORDS[@]}")
+    _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS base_cardinality_counts
+    _exec_copy_implications base_cardinality_counts merged_cardinality_counts
     selected_end="$base_index"
     selected_args=("${base_args[@]}")
     selected_virtual=("${base_virtual[@]}")
@@ -1374,10 +1630,12 @@ _exec_eval_conjunction_order() {
         _exec_copy_implications base_implications "$implications_name"
         _EXEC_IMPLICATION_CHANGE_RECORDS=("${base_changes[@]}")
         _exec_rebuild_implication_change_maps _EXEC_IMPLICATION_CHANGE_RECORDS || return 2
+        _exec_copy_implications base_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
         record_start=${#_EXEC_IMPLICATION_CHANGE_RECORDS[@]}
         before_child_path_count=${#_EXEC_MATCHED_PATHS[@]}
         _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
         status=$?
+        child_matched="$_EXEC_LAST_NODE_MATCHED"
         if (( status != 0 )); then
             args_ref=("${base_args[@]}")
             _EXEC_MATCH_VIRTUAL=("${base_virtual[@]}")
@@ -1386,11 +1644,15 @@ _exec_eval_conjunction_order() {
             _exec_copy_implications base_implications "$implications_name"
             _EXEC_IMPLICATION_CHANGE_RECORDS=("${base_changes[@]}")
             _exec_rebuild_implication_change_maps _EXEC_IMPLICATION_CHANGE_RECORDS || return 2
+            _exec_copy_implications base_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
             return "$status"
         fi
 
+        [[ "$child_matched" == true ]] && any_child_matched=true
         child_changes=("${_EXEC_IMPLICATION_CHANGE_RECORDS[@]:record_start}")
         merged_changes+=("${child_changes[@]}")
+        _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS child_cardinality_counts
+        _exec_add_group_cardinality_deltas base_cardinality_counts child_cardinality_counts merged_cardinality_counts
         child_end="$index_ref"
         child_output=("${_EXEC_MATCHED_OUTPUT[@]}")
         child_path_count=${#_EXEC_MATCHED_PATHS[@]}
@@ -1410,6 +1672,7 @@ _exec_eval_conjunction_order() {
     _exec_copy_implications base_implications merged_implications
     _exec_apply_implication_changes merged_implications merged_changes || return 2
     _exec_copy_implications merged_implications "$implications_name"
+    _exec_copy_implications merged_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
     _EXEC_IMPLICATION_CHANGE_RECORDS=("${base_changes[@]}" "${merged_changes[@]}")
     _exec_rebuild_implication_change_maps _EXEC_IMPLICATION_CHANGE_RECORDS || return 2
 
@@ -1447,6 +1710,7 @@ _exec_eval_conjunction_order() {
         _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:insert_position}" "$ensure_value" "${_EXEC_MATCHED_OUTPUT[@]:insert_position}")
         inserted_count=$((inserted_count + 1))
     done
+    _EXEC_LAST_NODE_MATCHED="$any_child_matched"
     return 0
 }
 
@@ -1456,10 +1720,14 @@ _exec_eval_node() {
     local -n types="$types_name" values="$values_name" child_lists="$children_name" minima="$minima_name" maxima="$maxima_name"
     local -n args="$args_name" index="$index_name" implications="$implications_name" ensures="$ensures_name" denied="$denied_name" filter_count="$filter_count_name" filter_accepted="$filter_accepted_name"
     local child value type_name status item base_index best_index matched branch_denied best_denied repetitions maximum minimum start_index expression
+    local sequence_matched=false child_matched=false
     local -A base_implications=() best_implications=() merged_implications=()
     local -A saved_implication_additions=() saved_implication_withdrawals=() before_implication_additions=() before_implication_withdrawals=()
-    local -A repeat_implication_additions=() repeat_implication_withdrawals=()
+    local -A repeat_implication_additions=() repeat_implication_withdrawals=() saved_cardinality_counts=()
     local -a base_ensures=() best_ensures=() merged_ensures=() saved_output=() best_output=() saved_args=() saved_virtual=() selected_args=() selected_virtual=()
+    # Each node reports only its own match contribution. In particular, ensure
+    # must not inherit a prior sibling's successful match state.
+    _EXEC_LAST_NODE_MATCHED=false
     case "${types[node]}" in
         atom)
             if (( index >= ${#args[@]} )); then
@@ -1491,10 +1759,13 @@ _exec_eval_node() {
                 index=$((index + 1))
                 if (( status == 2 )); then
                     denied=true
+                    _EXEC_LAST_NODE_MATCHED=true
                     return 0
                 fi
                 _exec_emit_atom "$value" "$type_name" _EXEC_MATCHED_OUTPUT type_implications "$denied_name" "$filter_count_name" "$filter_accepted_name" "$emit_output"
-                return $?
+                status=$?
+                (( status == 0 )) && _EXEC_LAST_NODE_MATCHED=true
+                return "$status"
             fi
             _exec_match_pattern "$item" "$value"
             status=$?
@@ -1511,6 +1782,22 @@ _exec_eval_node() {
             if [[ "$emit_output" == true ]]; then
                 _EXEC_MATCHED_OUTPUT+=("$value")
             fi
+            _EXEC_LAST_NODE_MATCHED=true
+            return 0
+            ;;
+        member_constraint)
+            value="${_EXEC_GROUP_CARDINALITY_COUNTS[$node]:-0}"
+            child="${child_lists[node]}"
+            _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+            status=$?
+            child_matched="$_EXEC_LAST_NODE_MATCHED"
+            if (( status != 0 )); then
+                return "$status"
+            fi
+            if [[ "$child_matched" == true ]]; then
+                _EXEC_GROUP_CARDINALITY_COUNTS[$node]=$((value + 1))
+            fi
+            _EXEC_LAST_NODE_MATCHED="$child_matched"
             return 0
             ;;
         remainder)
@@ -1526,6 +1813,7 @@ _exec_eval_node() {
                 return 1
             fi
             index=$((index + 1))
+            _EXEC_LAST_NODE_MATCHED=true
             return 0
             ;;
         ensure)
@@ -1541,6 +1829,8 @@ _exec_eval_node() {
             # selected branch's output at this position.
             ensures+=("${#_EXEC_MATCHED_OUTPUT[@]}"$'\t'"$value")
             _EXEC_MATCHED_OUTPUT+=("$value")
+            # Ensure affects the resulting command but is neutral for matching:
+            # it must not make an alternative or repetition count as matched.
             return 0
             ;;
         assume)
@@ -1558,11 +1848,13 @@ _exec_eval_node() {
             child="${child_lists[node]}"
             _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
             status=$?
+            child_matched="$_EXEC_LAST_NODE_MATCHED"
             if (( status != 0 )); then
                 return "$status"
             fi
             expression="${values[node]}"
             _exec_apply_implications "$expression" "$implications_name" || return 2
+            _EXEC_LAST_NODE_MATCHED="$child_matched"
             return 0
             ;;
         negate)
@@ -1572,6 +1864,7 @@ _exec_eval_node() {
             local -a saved_type_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]}") saved_paths=("${_EXEC_MATCHED_PATHS[@]}") probe_messages=()
             _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS saved_implication_additions
             _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS saved_implication_withdrawals
+            _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS saved_cardinality_counts
             saved_output=("${_EXEC_MATCHED_OUTPUT[@]}")
             saved_args=("${args[@]}")
             saved_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
@@ -1596,7 +1889,9 @@ _exec_eval_node() {
             _EXEC_PATH_PROPOSED="$saved_path_proposed"
             _exec_copy_implications saved_implication_additions _EXEC_IMPLICATION_ADDITIONS
             _exec_copy_implications saved_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
+            _exec_copy_implications saved_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
             if (( status == 1 )); then
+                _EXEC_LAST_NODE_MATCHED=true
                 return 0
             fi
             if (( status == 2 )); then
@@ -1606,9 +1901,14 @@ _exec_eval_node() {
             return 1
             ;;
         sequence)
+            sequence_matched=false
             for child in ${child_lists[node]}; do
-                _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name" || return $?
+                _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
+                status=$?
+                (( status == 0 )) || return "$status"
+                [[ "$_EXEC_LAST_NODE_MATCHED" == true ]] && sequence_matched=true
             done
+            _EXEC_LAST_NODE_MATCHED="$sequence_matched"
             return 0
             ;;
         conjunction)
@@ -1628,10 +1928,14 @@ _exec_eval_node() {
             local base_denied="$denied" base_filter_count="$filter_count" base_filter_accepted="$filter_accepted"
             local base_path_proposed="$_EXEC_PATH_PROPOSED" merged_path_proposed="$_EXEC_PATH_PROPOSED"
             local base_denial_count=${#_EXEC_TYPE_DENIAL_MESSAGES[@]}
-            local any_match=false any_permitted=false selected_index="$base_index" selected_denied=false selected_branch=false
+            local any_match=false any_neutral_ensure=false branch_matched=false neutral_selected=false any_permitted=false selected_index="$base_index" selected_denied=false selected_branch=false neutral_index="$base_index"
+            local -a neutral_args=() neutral_virtual=() neutral_output=()
             local selected_filter_count="$base_filter_count" selected_filter_accepted="$base_filter_accepted"
             local ensure_record ensure_position ensure_value insert_position inserted_count=0 already_present
             local -A outer_implication_additions=() outer_implication_withdrawals=() merged_implication_additions=() merged_implication_withdrawals=()
+            local -A base_cardinality_counts=() merged_cardinality_counts=() branch_cardinality_counts=()
+            _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS base_cardinality_counts
+            _exec_copy_implications base_cardinality_counts merged_cardinality_counts
             _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS outer_implication_additions
             _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS outer_implication_withdrawals
             local branch_index_var="_EXEC_ALT_${node}_index" branch_implications_var="_EXEC_ALT_${node}_implications" branch_ensures_var="_EXEC_ALT_${node}_ensures"
@@ -1651,6 +1955,7 @@ _exec_eval_node() {
                 _EXEC_PATH_PROPOSED="$base_path_proposed"
                 branch_filter_accepted_ref="$base_filter_accepted"
                 _exec_copy_implications base_implications "$branch_implications_var"
+                _exec_copy_implications base_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
                 _EXEC_IMPLICATION_ADDITIONS=()
                 _EXEC_IMPLICATION_WITHDRAWALS=()
                 branch_ensures_ref=("${base_ensures[@]}")
@@ -1662,6 +1967,7 @@ _exec_eval_node() {
                 _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}")
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$branch_index_var" "$branch_implications_var" "$branch_ensures_var" "$branch_denied_var" "$branch_filter_count_var" "$branch_filter_accepted_var"
                 status=$?
+                branch_matched="$_EXEC_LAST_NODE_MATCHED"
                 if (( status == 2 )); then
                     local -a failed_branch_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:base_denial_count}")
                     _EXEC_MATCHED_OUTPUT=("${saved_output[@]}")
@@ -1675,13 +1981,25 @@ _exec_eval_node() {
                     filter_count="$base_filter_count"
                     filter_accepted="$base_filter_accepted"
                     _exec_copy_implications base_implications "$implications_name"
+                    _exec_copy_implications base_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
                     _exec_copy_implications outer_implication_additions _EXEC_IMPLICATION_ADDITIONS
                     _exec_copy_implications outer_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
                     ensures=("${base_ensures[@]}")
                     return 2
                 fi
                 if (( status == 0 )); then
-                    any_match=true
+                    _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS branch_cardinality_counts
+                    _exec_add_group_cardinality_deltas base_cardinality_counts branch_cardinality_counts merged_cardinality_counts
+                    if [[ "$branch_matched" == true ]]; then
+                        any_match=true
+                    elif ((${#branch_ensures_ref[@]} > ${#base_ensures[@]})) && [[ "$neutral_selected" != true ]]; then
+                        any_neutral_ensure=true
+                        neutral_selected=true
+                        neutral_index="$branch_index_ref"
+                        neutral_args=("${args[@]}")
+                        neutral_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+                        neutral_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+                    fi
                     if [[ "$_EXEC_PATH_PROPOSED" == true ]]; then
                         merged_path_proposed=true
                     fi
@@ -1702,30 +2020,32 @@ _exec_eval_node() {
                         branch_denial_messages=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:base_denial_count}")
                         merged_denial_messages+=("${branch_denial_messages[@]}")
                     fi
-                    if [[ "$base_denied" != true && "$branch_denied_ref" != true ]]; then
-                        if [[ "$any_permitted" != true || "$branch_index_ref" -gt "$selected_index" ]]; then
+                    if [[ "$branch_matched" == true ]]; then
+                        if [[ "$base_denied" != true && "$branch_denied_ref" != true ]]; then
+                            if [[ "$any_permitted" != true || "$branch_index_ref" -gt "$selected_index" ]]; then
+                                selected_index="$branch_index_ref"
+                                selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
+                                selected_paths=("${_EXEC_MATCHED_PATHS[@]}")
+                                selected_ensures=("${branch_ensures_ref[@]}")
+                                selected_args=("${args[@]}")
+                                selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
+                                selected_filter_count="$branch_filter_count_ref"
+                                selected_filter_accepted="$branch_filter_accepted_ref"
+                                selected_denied=false
+                                selected_branch=true
+                            fi
+                            any_permitted=true
+                        elif [[ "$any_permitted" != true && ( "$selected_branch" != true || "$branch_index_ref" -gt "$selected_index" ) ]]; then
                             selected_index="$branch_index_ref"
                             selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
-                            selected_paths=("${_EXEC_MATCHED_PATHS[@]}")
                             selected_ensures=("${branch_ensures_ref[@]}")
                             selected_args=("${args[@]}")
                             selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
                             selected_filter_count="$branch_filter_count_ref"
                             selected_filter_accepted="$branch_filter_accepted_ref"
-                            selected_denied=false
+                            selected_denied=true
                             selected_branch=true
                         fi
-                        any_permitted=true
-                    elif [[ "$any_permitted" != true && ( "$selected_branch" != true || "$branch_index_ref" -gt "$selected_index" ) ]]; then
-                        selected_index="$branch_index_ref"
-                        selected_output=("${_EXEC_MATCHED_OUTPUT[@]}")
-                        selected_ensures=("${branch_ensures_ref[@]}")
-                        selected_args=("${args[@]}")
-                        selected_virtual=("${_EXEC_MATCH_VIRTUAL[@]}")
-                        selected_filter_count="$branch_filter_count_ref"
-                        selected_filter_accepted="$branch_filter_accepted_ref"
-                        selected_denied=true
-                        selected_branch=true
                     fi
                 fi
             done
@@ -1741,9 +2061,20 @@ _exec_eval_node() {
                 filter_count="$base_filter_count"
                 filter_accepted="$base_filter_accepted"
                 _exec_copy_implications base_implications "$implications_name"
+                _exec_copy_implications base_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
                 _exec_copy_implications outer_implication_additions _EXEC_IMPLICATION_ADDITIONS
                 _exec_copy_implications outer_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
+                if [[ "$any_neutral_ensure" == true ]]; then
+                    args=("${neutral_args[@]}")
+                    _EXEC_MATCH_VIRTUAL=("${neutral_virtual[@]}")
+                    index="$neutral_index"
+                    _EXEC_MATCHED_OUTPUT=("${neutral_output[@]}")
+                    ensures=("${merged_ensures[@]}")
+                    _EXEC_LAST_NODE_MATCHED=false
+                    return 0
+                fi
                 ensures=("${base_ensures[@]}")
+                _EXEC_LAST_NODE_MATCHED=false
                 return 1
             fi
             # Alternatives are independent: retain implications and ensures
@@ -1789,9 +2120,11 @@ _exec_eval_node() {
             _EXEC_MATCHED_PATHS=("${selected_paths[@]}")
             _EXEC_PATH_PROPOSED="$merged_path_proposed"
             _exec_copy_implications merged_implications "$implications_name"
+            _exec_copy_implications merged_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
             ensures=("${merged_ensures[@]}")
             filter_count="$selected_filter_count"
             filter_accepted="$selected_filter_accepted"
+            _EXEC_LAST_NODE_MATCHED=true
             if [[ "$base_denied" == true || "$any_permitted" != true ]]; then
                 denied=true
                 _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:base_denial_count}" "${merged_denial_messages[@]}")
@@ -1815,8 +2148,18 @@ _exec_eval_node() {
             _exec_copy_implications "$implications_name" repeat_implications
             _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS repeat_implication_additions
             _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS repeat_implication_withdrawals
-            local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") repeat_paths=("${_EXEC_MATCHED_PATHS[@]}")
-            local cluster_end=0 cluster_count=0
+            local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") repeat_paths=("${_EXEC_MATCHED_PATHS[@]}") group_cardinality_members=()
+            local -A repeat_cardinality_counts=() before_cardinality_counts=()
+            local cluster_end=0 cluster_count=0 cardinality_member cardinality_count cardinality_minimum cardinality_maximum cardinality_failed=false
+            if [[ "${types[node]}" == group ]]; then
+                _exec_collect_group_cardinality_members "$child" "$types_name" "$values_name" "$children_name" group_cardinality_members
+                if ((${#group_cardinality_members[@]} > 0)); then
+                    _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS repeat_cardinality_counts
+                    for cardinality_member in "${group_cardinality_members[@]}"; do
+                        _EXEC_GROUP_CARDINALITY_COUNTS[$cardinality_member]=0
+                    done
+                fi
+            fi
             while (( maximum < 0 || repetitions < maximum )); do
                 if [[ "${types[node]}" == group && "${implications[H]+present}" == present ]]; then
                     if (( cluster_end <= index )); then
@@ -1845,8 +2188,10 @@ _exec_eval_node() {
                 _exec_copy_implications _EXEC_IMPLICATION_ADDITIONS before_implication_additions
                 _exec_copy_implications _EXEC_IMPLICATION_WITHDRAWALS before_implication_withdrawals
                 local -a before_args=("${args[@]}") before_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") before_paths=("${_EXEC_MATCHED_PATHS[@]}")
+                _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS before_cardinality_counts
                 _exec_eval_node "$child" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$args_name" "$index_name" "$implications_name" "$ensures_name" "$denied_name" "$filter_count_name" "$filter_accepted_name"
                 status=$?
+                child_matched="$_EXEC_LAST_NODE_MATCHED"
                 if (( status != 0 )); then
                     local -a failed_repeat_messages=()
                     if (( status == 2 )); then
@@ -1863,6 +2208,7 @@ _exec_eval_node() {
                     _exec_copy_implications before_implications "$implications_name"
                     _exec_copy_implications before_implication_additions _EXEC_IMPLICATION_ADDITIONS
                     _exec_copy_implications before_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
+                    _exec_copy_implications before_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
                     ensures=("${before_ensures[@]}")
                     _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:before_output_count}")
                     _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:before_denial_count}")
@@ -1874,6 +2220,7 @@ _exec_eval_node() {
                         _exec_copy_implications repeat_implications "$implications_name"
                         _exec_copy_implications repeat_implication_additions _EXEC_IMPLICATION_ADDITIONS
                         _exec_copy_implications repeat_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
+                        _exec_copy_implications repeat_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
                         ensures=("${repeat_ensures[@]}")
                         args=("${repeat_args[@]}")
                         _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
@@ -1885,6 +2232,9 @@ _exec_eval_node() {
                     fi
                     break
                 fi
+                if [[ "$child_matched" != true ]]; then
+                    break
+                fi
                 repetitions=$((repetitions + 1))
                 if (( index == before_index || maximum == 1 )); then
                     break
@@ -1893,7 +2243,18 @@ _exec_eval_node() {
             if (( cluster_end > index )); then
                 _exec_collapse_short_option_remainder "$args_name" "$index" "$cluster_end" || return 2
             fi
-            if (( repetitions < minimum )); then
+            if ((${#group_cardinality_members[@]} > 0)); then
+                for cardinality_member in "${group_cardinality_members[@]}"; do
+                    cardinality_count="${_EXEC_GROUP_CARDINALITY_COUNTS[$cardinality_member]:-0}"
+                    cardinality_minimum="${minima[cardinality_member]}"
+                    cardinality_maximum="${maxima[cardinality_member]}"
+                    if (( cardinality_count < cardinality_minimum )) || { (( cardinality_maximum >= 0 )) && (( cardinality_count > cardinality_maximum )); }; then
+                        cardinality_failed=true
+                        break
+                    fi
+                done
+            fi
+            if (( repetitions < minimum )) || [[ "$cardinality_failed" == true ]]; then
                 index="$start_index"
                 denied="$repeat_denied"
                 filter_count="$repeat_filter_count"
@@ -1901,6 +2262,7 @@ _exec_eval_node() {
                 _exec_copy_implications repeat_implications "$implications_name"
                 _exec_copy_implications repeat_implication_additions _EXEC_IMPLICATION_ADDITIONS
                 _exec_copy_implications repeat_implication_withdrawals _EXEC_IMPLICATION_WITHDRAWALS
+                _exec_copy_implications repeat_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
                 ensures=("${repeat_ensures[@]}")
                 args=("${repeat_args[@]}")
                 _EXEC_MATCH_VIRTUAL=("${repeat_virtual[@]}")
@@ -1909,6 +2271,14 @@ _exec_eval_node() {
                 _EXEC_MATCHED_OUTPUT=("${_EXEC_MATCHED_OUTPUT[@]:0:repeat_output_count}")
                 _EXEC_TYPE_DENIAL_MESSAGES=("${_EXEC_TYPE_DENIAL_MESSAGES[@]:0:repeat_denial_count}")
                 return 1
+            fi
+            if ((${#group_cardinality_members[@]} > 0)); then
+                _exec_copy_implications repeat_cardinality_counts _EXEC_GROUP_CARDINALITY_COUNTS
+            fi
+            if (( repetitions > 0 )); then
+                _EXEC_LAST_NODE_MATCHED=true
+            else
+                _EXEC_LAST_NODE_MATCHED=false
             fi
             return 0
             ;;
@@ -2058,6 +2428,7 @@ _exec_rule_matches() {
     _EXEC_PATH_PROPOSED=false
     _EXEC_IMPLICATION_ADDITIONS=()
     _EXEC_IMPLICATION_WITHDRAWALS=()
+    _EXEC_GROUP_CARDINALITY_COUNTS=()
     _EXEC_TRACK_IMPLICATION_CHANGES=true
     _exec_eval_node "$ast_root" "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" argv argument_index active_implications active_ensures denied_by_type path_filter_count path_filter_accepted
     status=$?

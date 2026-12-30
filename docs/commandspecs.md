@@ -44,6 +44,7 @@ g			a token or group
 ```text
 ^ ... ':' 'type' n $	define a type named `n`
 ^ ... ':' 'define' n $	define a command named `n`
+'\'c  	  	     	The character c is treated as the literal character c and not as a control character
 '[' ... ']'		optional group of item(s)
 '{' ... '}'		group of item(s)
 ... '|' ...		or (order within a group does not matter)
@@ -115,19 +116,28 @@ means the lower bound is one by default. The default is possible to override.
 | Syntax       | Lower bound | Upper bound | Outside group | In group | In sub-group
 | ------------ | ----------- | ----------- | ------------- | -------- | ------------
 | str	       | 1	     | 1	   | Yes	   | Yes      | Yes
-| str#n..m     | n	     | m	   | No            | Yes      | No
-| str#..m      | 0	     | m	   | No	      	   | Yes      | No
-| str#n..      | n	     | infinity	   | No            | Yes      | No
-| [ ... ]      | 0	     | 1 	   | Yes	   | No	      | No
+| str...       | 1	     | infinity	   | Yes	   | Yes      | Yes
+| str#n..m     | n	     | m	   | Yes           | Yes      | Yes
+| str#..m      | 0	     | m	   | Yes      	   | Yes      | Yes
+| str#n..      | n	     | infinity	   | Yes           | Yes      | Yes
+| [ ... ]      | 0	     | 1 	   | Yes	   | Yes      | Yes
 | { ... }      | 1	     | 1 	   | Yes	   | Yes      | Yes
-| [ ... ]...   | 0	     | infinity    | Yes	   | No	      | No
-| { ... }...   | 1	     | infinity    | Yes	   | No	      | No
-| [ ... ]#n..m | n	     | m	   | Yes	   | No	      | No
-| { ... }#n..m | n	     | m	   | Yes	   | No	      | No
-| [ ... ]#..m  | 0	     | m	   | Yes	   | No	      | No
-| { ... }#..m  | 1	     | m	   | Yes	   | No	      | No
-| [ ... ]#n..  | n	     | infinity    | Yes	   | No	      | No
-| { ... }#n..  | n	     | infinity    | Yes	   | No	      | No
+| < ... >      | 1	     | 1	   | Yes	   | Yes      | Yes
+| [ ... ]...   | 0	     | infinity    | Yes	   | Yes      | Yes
+| { ... }...   | 1	     | infinity    | Yes	   | Yes      | Yes
+| < ... >...   | 1	     | infinity	   | Yes	   | Yes      | Yes
+| [ ... ]#n..m | n	     | m	   | Yes	   | Yes      | Yes
+| { ... }#n..m | n	     | m	   | Yes	   | Yes      | Yes
+| < ... >#n..m | n	     | m	   | Yes	   | Yes      | Yes
+| [ ... ]#..m  | 0	     | m	   | Yes	   | Yes      | Yes
+| { ... }#..m  | 1	     | m	   | Yes	   | Yes      | Yes
+| < ... >#..m  | 1	     | m	   | Yes	   | Yes      | Yes
+| [ ... ]#n..  | n	     | infinity    | Yes	   | Yes      | Yes
+| { ... }#n..  | n	     | infinity    | Yes	   | Yes      | Yes
+| < ... >#n..  | n	     | infinity	   | Yes	   | Yes      | Yes
+
+The rules above regarding whether it is allowed inside or outside groups are after the flattening
+procedure.
 
 '[' ... ']'n'..'m where n > 0 is allowed but not recommended. For that use '{...}' instead since the
 optional meaning disappear with n > 0.
@@ -342,6 +352,34 @@ Command 4: cmd4 -a file
 | 2       | No    | cmd4 -a -b ~rcd file1 | Same reason as command 1
 | 3       | No    | cmd4 file1            | The lower bound of the option match is 1, the match count is 0.
 | 4       | Yes   | cmd4 -a file1         | Match -a 1 times and it is within the bounds.
+
+### Character escaping
+
+The following characters can be escaped with '\'.
+
+* `<` and `>`
+* `[` and `]`
+* `{` and `}`
+* `#`
+* `.`
+* `/`
+* `|`, `&` and `!`
+* `~`
+* `-`
+* `:`
+* `\`
+
+### Flattening
+
+The following structures are changed to a flatter structure.
+
+1) Single string in a group is not treated as a group, meaning `{ a }` is treated as `a`.
+
+2) Alternative matching can be flattened, meaning that
+  * `{ { a | b } | { c | d } }` is transformed to `{ a | b | c | d }`
+  * `{ { a | b } | <somenamedtype> }` is transformed to `{ a | b | c | d }`
+    (assuming somenamedtype is `c | d`)
+  * `{ { a | b } | /.*a/ & /a.*/ }` is transformed to `{ a | b | /.*a/ & /a.*/ }`
 
 ### Expected
 

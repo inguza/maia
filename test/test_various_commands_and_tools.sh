@@ -127,6 +127,10 @@ run_command_cmd "grep-n-d-den" 'grep "" dir-mixed/den.txt'
 run_change_cmd "change-list-after-grep-n-d-den" list --all
 run_command_cmd "grep-n-d-all" 'grep "" dir-mixed/all.txt'
 run_change_cmd "change-list-after-various-grep-1" list --all
+run_tool_cmd "grep-stdout" core-pipe '{"pipeline":[
+{"name":"core-print","arguments":{"content":"AAAA"}},
+{"name":"command-exec","arguments":{"command":"grep AA"}}
+]}'
 run_change_cmd "change-delete-after-various-grep-1" delete --all
 # ls
 run_command_cmd "ls" 'ls'
