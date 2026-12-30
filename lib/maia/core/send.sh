@@ -1037,10 +1037,15 @@ handle_send_command() {
 		:
 		;;
 	esac
+	# Check for Pause before the logging. Count mode has no pause/cancel state.
+	if [[ "$count" != true ]] && send_pause_requested "$pause_file"; then
+	    rm -f "$tmp_payload" "${tmp_payload}.count"
+	    break
+	fi
 	# Take the timestamp just before the request, and then remember it until next request
 	timestamp=$(date +"%Y%m%dT%H%M%S")
         local log_dir=$(resolve_logs_dir)
-	if [[ "$http_logging" == "true" ]]; then
+	if [[ "$http_logging" == "true" && "$count" == false ]]; then
             mkdir -p "$log_dir"
 	    echo "$url" > "$log_dir/${timestamp}-${iteration}-request.log"
             read_file "$tmp_payload" >> "$log_dir/${timestamp}-${iteration}-request.json"
@@ -1076,7 +1081,6 @@ handle_send_command() {
 	    fi
             curl_extra_headers curl_headers
 
-	    # Check for Pause before any token-count request as well as immediately
 	    # before the completion request below. Count mode has no pause/cancel state.
 	    if [[ "$count" != true ]] && send_pause_requested "$pause_file"; then
 		rm -f "$tmp_payload" "${tmp_payload}.count"
@@ -1158,7 +1162,7 @@ handle_send_command() {
                 rm -f "$curl_output_file"
             fi
 
-            if [[ "$http_logging" == "true" ]]; then
+            if [[ "$http_logging" == "true" && "$count" == false ]]; then
 		echo "${curl_headers[@]}" > "$log_dir/${timestamp}-${iteration}-response.log"
 		echo "$response" > "$log_dir/${timestamp}-${iteration}-response.json"
 		info "Response logged to $log_dir/${timestamp}-${iteration}-response.json"
