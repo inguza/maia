@@ -1,0 +1,9 @@
+----------------- Tool output manual start ------------------------------------
+Tool exited with code 2.
+
+
+[WARNING] Access to dir-mixed/den.txt is denied.
+dir-mixed/all.txt:All
+grep: foobar: No such file or directory
+grep: .: Is a directory
+----------------- Tool output manual end --------------------------------------

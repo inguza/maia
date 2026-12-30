@@ -126,6 +126,7 @@ run_change_cmd "change-list-after-grep-n-d-den-w" list --all
 run_command_cmd "grep-n-d-den" 'grep "" dir-mixed/den.txt'
 run_change_cmd "change-list-after-grep-n-d-den" list --all
 run_command_cmd "grep-n-d-all" 'grep "" dir-mixed/all.txt'
+run_command_cmd "grep-n-d-den-w-more" 'grep "" dir-mixed/* foobar .'
 run_change_cmd "change-list-after-various-grep-1" list --all
 run_tool_cmd "grep-stdout" core-pipe '{"pipeline":[
 {"name":"core-print","arguments":{"content":"AAAA"}},

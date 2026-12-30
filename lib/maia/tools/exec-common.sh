@@ -772,8 +772,13 @@ _exec_emit_atom() {
                 path_allowed=true
                 recursive_denied="$symlink_found"
                 if [[ "$recursive_denied" == true ]]; then
-                    denied=true
-                    _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Cannot safely inspect a recursive path containing a symbolic link: $path")
+                    path_allowed=false
+                    if [[ "$mode" == filter ]]; then
+                        _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Cannot safely inspect a recursive path containing a symbolic link: $path")
+                    else
+                        denied=true
+                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Cannot safely inspect a recursive path containing a symbolic link: $path")
+                    fi
                 fi
                 for requested_operation in "${file_operations[@]}"; do
                     [[ "$recursive_denied" == true || "$path_allowed" == false ]] && break
@@ -783,9 +788,14 @@ _exec_emit_atom() {
                     # the per-path list checks below deny directories whose
                     # own contents are denied.
                     if [[ "$recursive_scope" == true && "$requested_operation" != list && -d "$absolute_path" ]] && approval_file_path_may_reach_denied "$policy_path" "$recursive" recursive_deny_rule; then
-                        denied=true
                         recursive_denied=true
-                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied by rule '$recursive_deny_rule'.")
+                        path_allowed=false
+                        if [[ "$mode" == filter ]]; then
+                            _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Recursive access to $path is denied by rule '$recursive_deny_rule'.")
+                        else
+                            denied=true
+                            _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied by rule '$recursive_deny_rule'.")
+                        fi
                         break
                     fi
                     if [[ "$recursive_tree" == true ]]; then
@@ -837,14 +847,23 @@ _exec_emit_atom() {
                             allow) ;;
                             propose) _EXEC_PATH_PROPOSED=true ;;
                             deny)
-                                if [[ "$recursive_scope" == true ]]; then
-                                    denied=true
+                                if [[ "$recursive_tree" == true ]]; then
                                     recursive_denied=true
+                                    path_allowed=false
                                     file_rule="$(approval_file_denial_rule "$operation" "$checked_path")"
-                                    if [[ -n "$file_rule" ]]; then
-                                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied by rule '$file_rule'.")
+                                    if [[ "$mode" == filter ]]; then
+                                        if [[ -n "$file_rule" ]]; then
+                                            _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Recursive access to $path is denied by rule '$file_rule'.")
+                                        else
+                                            _EXEC_TYPE_DENIAL_MESSAGES+=("[WARNING] Recursive access to $path is denied.")
+                                        fi
                                     else
-                                        _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied.")
+                                        denied=true
+                                        if [[ -n "$file_rule" ]]; then
+                                            _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied by rule '$file_rule'.")
+                                        else
+                                            _EXEC_TYPE_DENIAL_MESSAGES+=("[ERROR] Recursive access to $path is denied.")
+                                        fi
                                     fi
                                     break
                                 elif [[ "$mode" == filter ]]; then
@@ -862,8 +881,8 @@ _exec_emit_atom() {
                         esac
                     done
                 done
-                if [[ "$recursive_denied" == true ]]; then
-                    break
+                if [[ "$recursive_denied" == true && "$mode" == filter ]]; then
+                    path_allowed=false
                 fi
                 if [[ "$path_allowed" == true ]]; then
                     _EXEC_MATCHED_PATHS+=("$path")
@@ -873,9 +892,6 @@ _exec_emit_atom() {
                     rejected=$((rejected + 1))
                 fi
             done
-            if [[ "$denied" == true && "$recursive_denied" == true ]]; then
-                return 0
-            fi
             filter_count=$((filter_count + filtered + rejected))
             filter_accepted=$((filter_accepted + accepted))
             return 0
@@ -1057,9 +1073,30 @@ _exec_prepare_group_cardinalities() {
     return 0
 }
 
+# Return success when an AST subtree contains a cardinality-constrained member.
+_exec_ast_has_member_constraint() {
+    local root="$1" types_name="$2" children_name="$3"
+    local -n ast_types_ref="$types_name" ast_children_ref="$children_name"
+    local node child
+    local -a pending=("$root") children=()
+    while ((${#pending[@]} > 0)); do
+        node="${pending[${#pending[@]}-1]}"
+        unset 'pending[${#pending[@]}-1]'
+        pending=("${pending[@]}")
+        [[ "${ast_types_ref[node]}" == member_constraint ]] && return 0
+        children=()
+        read -r -a children <<< "${ast_children_ref[node]}"
+        pending+=("${children[@]}")
+    done
+    return 1
+}
+
 # Flatten alternatives that are wrapped only by a single-occurrence group.
 # This makes a choice nested in another choice part of the same alternative
 # set, while retaining conjunctions, sequences, effects, and repeated groups.
+# A group containing cardinality constraints is not transparent: preserve its
+# boundary so those constraints are checked in the group where they were
+# declared, rather than being accidentally moved into an enclosing group.
 _exec_flatten_alternative_groups() {
     local root="$1" types_name="$2" values_name="$3" children_name="$4" minima_name="$5" maxima_name="$6"
     local -n ast_types_ref="$types_name" ast_values_ref="$values_name" ast_children_ref="$children_name" ast_minima_ref="$minima_name" ast_maxima_ref="$maxima_name"
@@ -1079,9 +1116,11 @@ _exec_flatten_alternative_groups() {
                 if [[ "${ast_types_ref[child]}" == alternative ]]; then
                     group_child="$child"
                 elif [[ "${ast_types_ref[child]}" == repeat && "${ast_values_ref[child]}" == group && "${ast_minima_ref[child]}" == 1 && "${ast_maxima_ref[child]}" == 1 ]]; then
-                    group_child="${ast_children_ref[child]}"
-                    if [[ "${ast_types_ref[group_child]}" != alternative && "${ast_types_ref[group_child]}" != member_constraint ]]; then
-                        group_child=""
+                    if ! _exec_ast_has_member_constraint "$child" "$types_name" "$children_name"; then
+                        group_child="${ast_children_ref[child]}"
+                        if [[ "${ast_types_ref[group_child]}" != alternative && "${ast_types_ref[group_child]}" != member_constraint ]]; then
+                            group_child=""
+                        fi
                     fi
                 fi
                 if [[ -n "$group_child" && "${ast_types_ref[group_child]}" == alternative ]]; then
@@ -1089,10 +1128,6 @@ _exec_flatten_alternative_groups() {
                     read -r -a nested_children <<< "${ast_children_ref[group_child]}"
                     flattened+=("${nested_children[@]}")
                 elif [[ -n "$group_child" && "${ast_types_ref[group_child]}" == member_constraint ]]; then
-                    # A single-occurrence wrapper introduced around a named
-                    # type is transparent to the surrounding alternative set.
-                    # Lift its constrained group member so the containing
-                    # repeated group counts it across its own iterations.
                     flattened+=("$group_child")
                 else
                     flattened+=("$child")
@@ -2151,7 +2186,7 @@ _exec_eval_node() {
             local -a repeat_args=("${args[@]}") repeat_virtual=("${_EXEC_MATCH_VIRTUAL[@]}") repeat_paths=("${_EXEC_MATCHED_PATHS[@]}") group_cardinality_members=()
             local -A repeat_cardinality_counts=() before_cardinality_counts=()
             local cluster_end=0 cluster_count=0 cardinality_member cardinality_count cardinality_minimum cardinality_maximum cardinality_failed=false
-            if [[ "${types[node]}" == group ]]; then
+            if [[ "${types[node]}" == repeat && "${values[node]}" == group ]]; then
                 _exec_collect_group_cardinality_members "$child" "$types_name" "$values_name" "$children_name" group_cardinality_members
                 if ((${#group_cardinality_members[@]} > 0)); then
                     _exec_copy_implications _EXEC_GROUP_CARDINALITY_COUNTS repeat_cardinality_counts
@@ -2161,7 +2196,7 @@ _exec_eval_node() {
                 fi
             fi
             while (( maximum < 0 || repetitions < maximum )); do
-                if [[ "${types[node]}" == group && "${implications[H]+present}" == present ]]; then
+                if [[ "${types[node]}" == repeat && "${values[node]}" == group && "${implications[H]+present}" == present ]]; then
                     if (( cluster_end <= index )); then
                         cluster_end=0
                         if (( index < ${#args[@]} )) && ! _exec_ast_has_literal "$child" "${args[index]}" "$types_name" "$values_name" "$children_name"; then
