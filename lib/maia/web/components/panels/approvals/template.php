@@ -19,7 +19,10 @@
 <div class="inline-form">
     <label class="visually-hidden" for="approval-rule">Add approval rule</label>
     <textarea id="approval-rule" rows="1" autocomplete="off" placeholder="One rule per line, e.g. logs/*:append"></textarea>
-    <button id="approval-rule-add" type="button">Add</button>
+    <button id="approval-enable-input" type="button" title="Enable matching rules" aria-label="Enable matching rules" hidden>&#x25B6;</button>
+    <button id="approval-disable-input" type="button" title="Disable matching rules" aria-label="Disable matching rules" hidden>&#x23F8;</button>
+    <button id="approval-remove-input" type="button" title="Remove matching rules" aria-label="Remove matching rules" hidden>&#x00D7;</button>
+    <button id="approval-rule-add" type="button" title="Add rule" aria-label="Add rule">+</button>
 </div>
 <div class="panel-actions">
     <button id="approval-clear" type="button" title="Clear rules in this scope; inherited rules will be masked.">Clear</button>

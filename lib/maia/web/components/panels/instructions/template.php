@@ -19,7 +19,10 @@
     <div class="inline-form">
         <label class="visually-hidden" for="instruction-pattern">Add allowed instruction name or pattern</label>
         <input id="instruction-pattern" type="text" autocomplete="off" placeholder="Instruction name or pattern, e.g. coding-*">
-        <button id="instruction-pattern-add" type="button">Add</button>
+        <button id="instruction-enable-input" type="button" title="Enable matching patterns" aria-label="Enable matching patterns" hidden>&#x25B6;</button>
+        <button id="instruction-disable-input" type="button" title="Disable matching patterns" aria-label="Disable matching patterns" hidden>&#x23F8;</button>
+        <button id="instruction-remove-input" type="button" title="Remove matching patterns" aria-label="Remove matching patterns" hidden>&#x00D7;</button>
+        <button id="instruction-pattern-add" type="button" title="Add pattern" aria-label="Add pattern">+</button>
     </div>
     <div class="panel-actions">
         <button id="instruction-clear" type="button" title="Set an empty allow list for this scope; inherited patterns will be masked.">Clear</button>
@@ -38,7 +41,10 @@
     <div class="inline-form">
         <label class="visually-hidden" for="instruction-memory-pattern">Add memory instruction name or pattern</label>
         <input id="instruction-memory-pattern" type="text" autocomplete="off" placeholder="Allowed instruction name or pattern">
-        <button id="instruction-memory-add" type="button">Add</button>
+        <button id="instruction-memory-enable-input" type="button" title="Enable matching patterns" aria-label="Enable matching patterns" hidden>&#x25B6;</button>
+        <button id="instruction-memory-disable-input" type="button" title="Disable matching patterns" aria-label="Disable matching patterns" hidden>&#x23F8;</button>
+        <button id="instruction-memory-remove-input" type="button" title="Remove matching patterns" aria-label="Remove matching patterns" hidden>&#x00D7;</button>
+        <button id="instruction-memory-add" type="button" title="Add pattern" aria-label="Add pattern">+</button>
     </div>
     <div class="panel-actions">
         <button id="instruction-memory-clear" type="button" title="Set an empty memory list for this scope; inherited patterns will be masked.">Clear memory</button>

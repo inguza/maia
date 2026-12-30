@@ -15,7 +15,10 @@
 <div class="inline-form">
     <label class="visually-hidden" for="tool-pattern">Add tool pattern</label>
     <input id="tool-pattern" type="text" autocomplete="off" placeholder="Tool pattern, e.g. * or *:write">
-    <button id="tool-pattern-add" type="button">Add</button>
+    <button id="tool-enable-input" type="button" title="Enable matching patterns" aria-label="Enable matching patterns" hidden>&#x25B6;</button>
+    <button id="tool-disable-input" type="button" title="Disable matching patterns" aria-label="Disable matching patterns" hidden>&#x23F8;</button>
+    <button id="tool-remove-input" type="button" title="Remove matching patterns" aria-label="Remove matching patterns" hidden>&#x00D7;</button>
+    <button id="tool-pattern-add" type="button" title="Add pattern" aria-label="Add pattern">+</button>
 </div>
 <div class="panel-actions">
     <button id="tool-clear" type="button">Clear</button>

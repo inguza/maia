@@ -9,7 +9,7 @@
         <div class="known-files-completion" data-known-files-role="completion" role="listbox" hidden></div>
         <button type="button" data-known-files-action="enable-input" title="Enable paths" aria-label="Enable paths" hidden>&#x25B6;</button>
         <button type="button" data-known-files-action="disable-input" title="Disable paths" aria-label="Disable paths" hidden>&#x23F8;</button>
-        <button type="button" data-known-files-action="remove-pattern" title="Remove pattern" aria-label="Remove pattern" hidden>-</button>
+        <button type="button" data-known-files-action="remove-pattern" title="Remove pattern" aria-label="Remove pattern" hidden>&#x00D7;</button>
         <button type="button" data-known-files-action="add" title="Add paths" aria-label="Add paths">+</button>
     </div>
     <div class="known-files-actions known-files-selection-actions">
