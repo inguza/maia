@@ -52,10 +52,10 @@ g			a token or group
 ... ...			and (order matters, first ... must precede directly before second ...)
 '-'.   			match short option token literaly
 '--'str			match long option token literaly
-'~e' a			ensure, meaning that if ... does not match a token, ... is injected to the command,
+'~ensure' a		ensure, meaning that if ... does not match a token, ... is injected to the command,
     			if matched it is accepted. This mean that ... should be a literal string not a regexp or
 			glob pattern.
-'~a' a			assume, meaning that it is assumed to be in the command line (even if it is not) and
+'~assume' a		assume, meaning that it is assumed to be in the command line (even if it is not) and
      			it is not injected to the command
 '!' g			not (not has precedence over &)
 '/' ... '/'		match whole token using regexp
@@ -68,6 +68,8 @@ str'#'n'..'m		match n to m (inclusive) times, n and m are optional
 '[' ... ']#..'m		match zero to m (inclusive) times, m is optional
 '{' ... '}#'n'..'m	match n to m (inclusive) times, n and m are optional
 ```
+
+`~e` is an alias for `~ensure`, and `~a` is an alias for `~assume`; each pair has identical semantics.
 
 Notes:
 

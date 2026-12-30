@@ -1387,11 +1387,11 @@ _exec_parse_item_atom() {
             fi
             return 0
             ;;
-        '~e'|'~a')
+        '~e'|'~ensure'|'~a'|'~assume')
             (( index < ${#tokens[@]} )) || return 2
             value="${tokens[index]}"
             index=$((index + 1))
-            if [[ "$token" == '~e' ]]; then
+            if [[ "$atom" == '~e' || "$atom" == '~ensure' ]]; then
                 _exec_literal_token "$value" || return 2
                 _exec_unescape_spec_literal "$value" value
                 _exec_ast_add ensure "$value" '' 1 1 "$types_name" "$values_name" "$children_name" "$minima_name" "$maxima_name" "$output_name"
@@ -2337,7 +2337,7 @@ _exec_rule_command_matches() {
         return 2
     fi
     case "$leading_command" in
-        '['*|'{'*|'<'*|'!'|'~e'|'~a'|'|'|'&'|'=>')
+        '['*|'{'*|'<'*|'!'|'~e'|'~ensure'|'~a'|'~assume'|'|'|'&'|'=>')
             reason_ref="leading groups, types, and operators are not allowed"
             return 2
             ;;
