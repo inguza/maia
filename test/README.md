@@ -90,3 +90,7 @@ test/compare-expected.sh test/<testsuitename>/expected
 
 1) Instructions update
    - combined
+
+2) Explore output
+   - combined
+   - explore_common

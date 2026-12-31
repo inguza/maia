@@ -499,7 +499,7 @@ explore_render_index() {
     for key in "${paths[@]}"; do
         if [[ "$key" == "/" ]]; then
             count="${records[$key]}"
-            printf '<current directory> (%s entries)\n' "$count"
+            printf '<current directory>\n'
             known="${child_counts[$key]:-0}"
             remaining=$((count - known))
             if ((remaining > 0)); then
@@ -517,7 +517,7 @@ explore_render_index() {
 
         if [[ "$key" == */ ]]; then
             count="${records[$key]}"
-            printf '%s- %s/ (%s entries)\n' "$indent" "$name" "$count"
+            printf '%s- %s/\n' "$indent" "$name"
             known="${child_counts[$key]:-0}"
             remaining=$((count - known))
             if ((remaining > 0)); then
