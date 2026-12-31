@@ -76,9 +76,9 @@ else
 	rm -f "$wpath"
 	write_meta "$ws_changes" "$baseid" "$index" "$path"
         if [[ "$policy" == allow ]]; then
-            printf '%b' "[NOTICE] The requested text could not be matched exactly, so no changes were applied and the file is unchanged.\nChange ID: $id\nResolve the change manually before applying or skipping it.\n"
+            printf '%b' "[NOTICE] The requested text could not be matched exactly, so no changes were applied and the file is unchanged.\nChange ID: $id\nRemember that the `existing` string must match exactly the text provided in the `# Files` section. Make sure the `existing` string match or leave this for the user to update.\n"
         else
-            printf '%b' "[NOTICE] The requested file change requires approval. The requested text could not be matched exactly, so no changes were applied and the file is unchanged.\nChange ID: $id\nResolve the change manually before applying or skipping it.\n"
+            printf '%b' "[NOTICE] The requested file change requires approval and the requested text could not be matched exactly.\nChange ID: $id\nRemember that the `existing` string must match exactly the text provided in the `# Files` section. Leave this for the user to update.\n"
         fi
 	trigger_event "post-change-create" "${baseid}-${index}"
     elif [[ -e "$xpath" && -e "$pfile" ]] ; then
@@ -92,7 +92,7 @@ else
 	write_meta "$ws_changes" "$baseid" "$nextindex" "$path"
         if [[ "$policy" == allow ]]; then
             if "$MAIA_BIN" change apply "$id" >/dev/null 2>&1; then
-                printf '[NOTICE] The matched portion has been applied. The unmatched portion requires manual resolution.\nChange ID: %s (matched and applied portion)\nChange ID: %s (manual-resolution portion)\n' "$id" "$nextid"
+                printf '[NOTICE] The matched portion has been applied. The unmatched portion may requires manual resolution. Remember that the `existing` string must match exactly the text provided in the `# Files` section.\nChange ID: %s (matched and applied portion)\nChange ID: %s (unmatched portion)\n Make sure the `existing` string match or leave this for the user to update.' "$id" "$nextid"
             else
                 printf '[ERROR] The matched portion could not be applied. The file may be unchanged.\nChange ID: %s (matched patch portion)\nChange ID: %s (manual-resolution portion)\n' "$id" "$nextid" >&2
                 trigger_event "post-change-create" "${baseid}-${index}"
@@ -100,7 +100,7 @@ else
                 exit 1
             fi
         else
-            printf '%b' "[NOTICE] The requested file change requires approval. Only some requested text could be matched; no part was applied and the file is unchanged.\nChange ID: $id (matched patch portion)\nChange ID: $nextid (manual-resolution portion)\nReview both portions and resolve the unmatched text before applying or skipping them.\n\nThe content of the matched patch portion is the following:"
+            printf '%b' "[NOTICE] The requested file change requires approval. Only some requested text could be matched. No part was applied and the file is unchanged.\nChange ID: $id (matched patch portion)\nChange ID: $nextid (unmatched portion)\nReview both portions and resolve the unmatched text before applying or skipping them.\n\nThe content of the matched patch portion is the following:"
         fi
 	trigger_event "post-change-create" "${baseid}-${index}"
 	trigger_event "post-change-create" "${baseid}-${nextindex}"
