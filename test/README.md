@@ -82,3 +82,11 @@ maia/test/maint/compare-maia-release.sh maia-<version>
 
 The verdict should be PASS
 
+## Compare expected helper
+
+test/compare-expected.sh test/<testsuitename>/expected
+
+## What to test when
+
+1) Instructions update
+   - combined
