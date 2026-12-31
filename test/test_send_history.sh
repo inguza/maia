@@ -92,6 +92,10 @@ export MOCK_CURL_RESPONSE_FILE="$FIXTURE_DIR/response_3.json"
 run_send_cmd 3 "Some sample text"
 unset MOCK_CURL_RESPONSE_FILE
 
+# Check the stored reply before any history command can normalize its line endings.
+jq -e --rawfile expected "$FIXTURE_DIR/response_3.txt" \
+    '.entries[-1].content == ($expected | rtrimstr("\n"))' "$history_file" >/dev/null
+
 # Entry 4: Some further sample text (user message)
 export MOCK_CURL_RESPONSE_FILE="$FIXTURE_DIR/response_4.json"
 run_send_cmd 4 "Some further sample text"
