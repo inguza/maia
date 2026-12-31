@@ -270,8 +270,6 @@ run_change_cmd "change-list-after-change-apply" list
 run_tool_cmd "maia-change-skip-2" "change-skip" '{"ids": ["'$C1'","'$C2'"]}'
 run_change_cmd "change-list-after-change-skip" list
 # file-mv
-oldpath="$PATH"
-export PATH="$PATH:$M_ROOT/bin"
 mkdir -p "${XMAIA_HOME}/path1"
 mkdir -p "${XMAIA_HOME}/path2"
 echo "File to remember" > "${XMAIA_HOME}/path1/old.txt"
@@ -307,8 +305,6 @@ C8=$(capture_change "file-rm-2")
 run_change_cmd "show-after-file-rm-2" show "$C8"
 run_change_cmd "do-after-file-rm-2" "do" "$C8"
 run_change_cmd "show-after-do-file-rm-2" show "$C8"
-
-export PATH="$oldpath"
 
 # Curl
 $MAIA tool allow "web-browser-curl"

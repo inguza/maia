@@ -359,6 +359,9 @@ run_one_change() {
         return 1
     fi
     (
+        if [[ -n "${MAIA_BIN:-}" ]]; then
+            export PATH="$(dirname -- "$MAIA_BIN"):$PATH"
+        fi
         export PS1='$ '
         export PS2='> '
         bash --noprofile --norc -i < "$shellfile" > "$outputfile" 2>&1
