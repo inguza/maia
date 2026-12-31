@@ -1176,12 +1176,14 @@ handle_send_command() {
             if ! usage_json=$(jq -c -f "$MAIA_CORE_LIB_DIR/$usage_filter" <<<"$response" 2>/dev/null) ; then
                 usage_json='{"input":0,"cached":0,"output":0,"reasoning":0}'
 	    fi
+	    # Native Windows jq writes CRLF even for LF in the reply. Read it back
+	    # through read_file before computing the history ID and saving the text.
 	    if [[ "$api_type" == "OPENAI_CHAT_COMPLETIONS" ]] ; then
 		if ! errormsg=$(jq -r '.error.message // empty' <<<"$response" 2>/dev/null) ; then
 		    errormsg="$response"
 		fi
 		if [[ -z "$errormsg" ]]; then
-		    reply=$(jq -r '.choices[0].message.content // empty' <<<"$response")
+		    reply=$(jq -r '.choices[0].message.content // empty' <<<"$response" | read_file)
 		    #finish_reason=$(jq -r '.choices[0].finish_reason' <<<"$response")
 		    tools_call_json=$(jq -c '.choices[0].message.tool_calls' <<<"$response")
 		fi
@@ -1197,7 +1199,7 @@ handle_send_command() {
 		    fi
 		fi
 		if [[ -z "$errormsg" ]]; then
-		    reply=$(jq -r -f "$MAIA_CORE_LIB_DIR/send-openai-responses-reply.jq" <<<"$response")
+		    reply=$(jq -r -f "$MAIA_CORE_LIB_DIR/send-openai-responses-reply.jq" <<<"$response" | read_file)
 		    # We ignore status field since we do not handle streaming events
 		    # TODO: Consider to have one that select all to preserve order
 		    tools_call_json=$(jq -c -f "$MAIA_CORE_LIB_DIR/send-openai-responses-tool_calls.jq" <<<"$response")
@@ -1209,7 +1211,7 @@ handle_send_command() {
 		    errormsg="$response"
 		fi
 		if [[ -z "$errormsg" ]]; then
-		    reply=$(jq -r -f "$MAIA_CORE_LIB_DIR/send-aws-bedrock-converse-reply.jq" <<<"$response")
+		    reply=$(jq -r -f "$MAIA_CORE_LIB_DIR/send-aws-bedrock-converse-reply.jq" <<<"$response" | read_file)
                     tools_call_json=$(jq -c -f "$MAIA_CORE_LIB_DIR/send-aws-bedrock-converse-tool_calls.jq" <<<"$response")
 		fi
 	    fi
