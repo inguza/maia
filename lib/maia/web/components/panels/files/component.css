@@ -18,6 +18,18 @@
 .known-files-completion button:hover, .known-files-completion button.selected { background: color-mix(in srgb, #2563eb 12%, Canvas); }
 .known-files-status { align-items: center; color: #6b7280; display: flex; gap: .5rem; min-height: 1.2rem; }
 .known-files-status.error { color: #b91c1c; }
+.known-files-status.warning { color: #b45309; display: block; white-space: pre-line; }
+.known-files-status-dismiss {
+    align-items: center; background: Canvas; border: 1px solid color-mix(in srgb, CanvasText 45%, Canvas);
+    border-radius: .25rem; color: CanvasText; cursor: pointer; display: inline-flex; font-size: .85em;
+    font-weight: 700; height: 1.25rem; justify-content: center; line-height: 1; margin: 0 0 0 .35rem;
+    padding: 0; vertical-align: baseline; width: 1.25rem;
+}
+.known-files-status-dismiss:hover { background: color-mix(in srgb, CanvasText 12%, Canvas); }
+.known-files-status-dismiss:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (prefers-color-scheme: dark) {
+    .known-files-status.warning { color: #fbbf24; }
+}
 .known-files-list { list-style: none; margin: 0; padding: 0; }
 .known-files-list li { align-items: center; display: flex; gap: .5rem; min-width: 0; padding: .35rem .45rem; }
 .known-files-list li[hidden] { display: none; }

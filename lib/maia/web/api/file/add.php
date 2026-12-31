@@ -133,9 +133,12 @@ if ($result['status'] !== 0) {
 }
 $effects = array_values(array_unique(array_filter(array_map('trim', preg_split('/\\R/', $result['output']) ?: []),
     static fn (string $effect): bool => in_array($effect, ['add', 'extend', 'enable', 'disable', 'remove'], true))));
+$warnings = array_values(array_filter(array_map('trim', preg_split('/\\R/', $result['error']) ?: []),
+    static fn (string $line): bool => preg_match('/^\\[WARN\\](?:\\s|$)/', $line) === 1));
 echo json_encode([
     'ok' => true,
     'paths' => $relativePaths,
     'effects' => $effects,
+    'warnings' => $warnings,
     'message' => 'File entries updated.',
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
