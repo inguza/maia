@@ -77,6 +77,8 @@ api_types_and_configs=(
 # Test 1: show help for send command (no API type flag) — no request expected
 run_and_check "help" $MAIA send -h
 $MAIA config tool_loop_prevent "core-print"
+# The test was built for streaming off, so let us keep that until we have reworked the tests
+$MAIA config streaming false
 
 unset LANG
 unset LC_NUMERIC
