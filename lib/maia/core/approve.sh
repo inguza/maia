@@ -265,22 +265,23 @@ _approve_exec_rule_is_executable() {
 # Compile effective execution definitions and grants into the cache consumed by
 # command-exec. This management-side code is deliberately not sourced by tools.
 _approve_compile_exec_cache() {
-    local mode="${1:-update}"
-    local approval_file session_path cache_file description_file fingerprint tmp description_tmp
+    local target_scope="$1" mode="${2:-update}"
+    local approval_file scope_path cache_file description_file fingerprint tmp description_tmp
     local source rule line body spec name effect target granted_effect def_index grant_index expanded_body
     local -a source_files=() definition_sources=() definition_names=() definition_effects=() definition_rules=() definition_rule_sources=()
     local -a grants_names=() grants_effects=() candidates=() candidate_sources=() direct_rules=() direct_rule_sources=() approved_rules=()
     local -A emitted=() exec_types=() active_types=()
 
-    _approve_collect_exec_definition_sources session definition_sources
-    approval_file="$(file_for_scope session exec-approval.txt)"
+    _approve_collect_exec_definition_sources "$target_scope" definition_sources
+    approval_file="$(file_for_scope "$target_scope" exec-approval.txt)"
     source_files=("${definition_sources[@]}" "$approval_file")
-    session_path="$(resolve_session_path)"
-    if [[ -z "$session_path" ]]; then
+    scope_path="${SCOPE_DIR[$target_scope]:-}"
+    if [[ -z "$scope_path" ]]; then
+        printf '[ERROR] No cache directory is configured for approval scope: %s\n' "$target_scope" >&2
         return 1
     fi
-    cache_file="$session_path/exec-approval.rules"
-    description_file="$session_path/exec-approval.desc"
+    cache_file="$scope_path/exec-approval.rules"
+    description_file="$scope_path/exec-approval.desc"
 
     fingerprint="$({
         printf '%s\n' 'exec-approval-cache-v4'
@@ -423,8 +424,8 @@ _approve_compile_exec_cache() {
         fi
     done
 
-    tmp="$(mktemp "$session_path/.exec-approval.XXXXXX")" || return 1
-    description_tmp="$(mktemp "$session_path/.exec-approval-desc.XXXXXX")" || { rm -f -- "$tmp"; return 1; }
+    tmp="$(mktemp "$scope_path/.exec-approval.XXXXXX")" || return 1
+    description_tmp="$(mktemp "$scope_path/.exec-approval-desc.XXXXXX")" || { rm -f -- "$tmp"; return 1; }
     {
         printf '# source-hash: %s\n' "$fingerprint"
         for rule in "${direct_rules[@]}"; do
@@ -807,11 +808,11 @@ handle_approve_command() {
             ;;
         refresh)
             # Cross-type maintenance rebuilds the combined execution rules.
-            _approve_compile_exec_cache refresh || die "Unable to compile execution approval rules."
+            _approve_compile_exec_cache "$scope" refresh || die "Unable to compile execution approval rules."
             ;;
         verify)
             # Verify the combined execution rules, regardless of --type.
-            _approve_compile_exec_cache verify || die "Unable to compile execution approval rules."
+            _approve_compile_exec_cache "$scope" verify || die "Unable to compile execution approval rules."
             ;;
         view|"")
             local effective_file
@@ -827,7 +828,7 @@ handle_approve_command() {
             handle_text_file_command "$filepath" "$subcmd" "$@"
             deduplicate_files "$filepath"
             if [[ "$approval_type" == exec || "$approval_type" == exec-* ]]; then
-                _approve_compile_exec_cache update || die "Unable to compile execution approval rules."
+                _approve_compile_exec_cache "$scope" update || die "Unable to compile execution approval rules."
             fi
             ;;
         disable)
@@ -845,7 +846,7 @@ handle_approve_command() {
             done < "$filepath"
             mv "$tmpfile" "$filepath"
             if [[ "$approval_type" == exec || "$approval_type" == exec-* ]]; then
-                _approve_compile_exec_cache update || die "Unable to compile execution approval rules."
+                _approve_compile_exec_cache "$scope" update || die "Unable to compile execution approval rules."
             fi
             ;;
         *)
