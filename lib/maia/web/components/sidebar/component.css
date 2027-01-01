@@ -179,6 +179,13 @@ body.sidebar-open::before, body.sidebar-open > .sidebar-toggle { display: none; 
 }
 .sidebar-session-deleting { min-height: 2rem; }
 .sidebar-session-deleting .spinner { margin-left: .15rem; }
+.sidebar-session-defunct { color: color-mix(in srgb, CanvasText 78%, Canvas); }
+.sidebar-session-warning {
+    color: #b45309; flex: 0 0 auto; font-size: 1rem; font-weight: 700;
+}
+.sidebar-session-defunct-name {
+    flex: 1; min-width: 0; overflow-wrap: anywhere;
+}
 
 /* Nested group and session trees. */
 .sidebar-subgroups {

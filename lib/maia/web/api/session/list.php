@@ -51,6 +51,7 @@ foreach ($sessions as $name) {
         : '';
     $historyPath = $sessionDirectory !== '' ? $sessionDirectory . DIRECTORY_SEPARATOR . 'history.json' : '';
     $metadataPath = $sessionDirectory !== '' ? $sessionDirectory . DIRECTORY_SEPARATOR . 'session.myl' : '';
+    $defunct = $metadataPath === '' || !is_file($metadataPath);
     $modifiedTimes = [];
     foreach ([$historyPath, $metadataPath] as $path) {
         if ($path !== '' && is_file($path)) {
@@ -65,7 +66,7 @@ foreach ($sessions as $name) {
     $modified = $modifiedTimes ? max($modifiedTimes) : null;
 
     $workspace = '';
-    if ($readWorkspaceMetadata && $home !== null && $home !== '') {
+    if (!$defunct && $readWorkspaceMetadata && $home !== null && $home !== '') {
         $metadata = $home . DIRECTORY_SEPARATOR . 'sessions' . DIRECTORY_SEPARATOR
             . $name . DIRECTORY_SEPARATOR . 'session.myl';
         $workspace = myl_get($metadata, 'workspace') ?? '';
@@ -75,13 +76,16 @@ foreach ($sessions as $name) {
     if ($readWorkspaceMetadata && $workspace !== '' && !maia_workspace_is_usable($workspace)) {
         continue;
     }
-    $item = ['name' => $name, 'workspace' => $workspace];
+    $item = ['name' => $name, 'workspace' => $workspace, 'defunct' => $defunct];
     if ($modified !== null) {
         $item['modified'] = $modified;
     }
     $items[] = $item;
 }
-$visibleNames = array_column($items, 'name');
+$visibleNames = array_column(array_filter(
+    $items,
+    static fn (array $item): bool => !$item['defunct']
+), 'name');
 $preferred = $headerSelected !== ''
     ? $headerSelected
     : (in_array($cookieSelected, $sessions, true)
