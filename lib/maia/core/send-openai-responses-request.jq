@@ -2,7 +2,7 @@
   model: $model,
   store: false,
   max_output_tokens: $max_tokens,
-  stream: false,
+  stream: $streaming,
   input: $messages[0]
 }
 +

@@ -74,6 +74,13 @@ OPTIONS
 
   --count
     Count input tokens and exit. Cannot be combined with --dry-run or --response-file.
+    Streaming is always disabled in count mode.
+
+  --streaming, --stream
+    Enable response streaming for supported Responses APIs for this send.
+
+  --no-streaming, --no-stream
+    Disable response streaming for this send.
 
 EXAMPLES
 
@@ -564,6 +571,60 @@ send_finalize_cancelled_tools() {
     send_log_cancelled_tool_calls "$history_file" "$timestamp" "$assistant_id" "$calls_json" "${logged_ids[@]}"
 }
 
+send_process_responses_sse_event() {
+    local event_data="$1" parsed_response_file="$2" stream_live="$3"
+
+    [[ -n "$event_data" ]] || return 1
+    if ! jq -e . >/dev/null 2>&1 <<< "$event_data"; then
+        return 1
+    fi
+    local event_type=$(jq -r '.type // empty' <<< "$event_data")
+    case "$event_type" in
+        response.output_text.delta)
+            if [[ "$stream_live" == true ]] && jq -e '.delta | type == "string" and length > 0' >/dev/null 2>&1 <<< "$event_data"; then
+                jq -jr '.delta' <<< "$event_data"
+                return 0
+            fi
+            ;;
+        response.completed|response.incomplete|response.failed)
+            jq -c '.response // .' <<< "$event_data" > "$parsed_response_file"
+            ;;
+        error)
+            jq -c '.' <<< "$event_data" > "$parsed_response_file"
+            ;;
+    esac
+    return 1
+}
+
+send_read_responses_stream() {
+    local fifo="$1" raw_stream_file="$2" parsed_response_file="$3" stream_live="$4"
+    local line event_data="" text_printed=false
+    : > "$raw_stream_file"
+    : > "$parsed_response_file"
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        printf '%s\n' "$line" >> "$raw_stream_file"
+        if [[ -z "$line" ]]; then
+            if send_process_responses_sse_event "$event_data" "$parsed_response_file" "$stream_live"; then
+                text_printed=true
+            fi
+            event_data=""
+        elif [[ "$line" == data:* ]]; then
+            line="${line#data:}"
+            [[ "$line" == " "* ]] && line="${line# }"
+            if [[ -n "$event_data" ]]; then
+                event_data+=$'\n'
+            fi
+            event_data+="$line"
+        fi
+    done < "$fifo"
+    if send_process_responses_sse_event "$event_data" "$parsed_response_file" "$stream_live"; then
+        text_printed=true
+    fi
+    [[ "$text_printed" == true ]]
+}
+
 handle_send_command() {
     # Show help if requested
     [[ "$1" =~ ^-h|--help$ ]] && send_usage
@@ -604,6 +665,7 @@ handle_send_command() {
     local tool_loop_prevent_glob="$(make_glob_from_var "${tool_loop_prevent[@]}")"
     local api_type=$(get_setting api_type)
     local http_logging=$(get_setting http_logging)
+    local streaming=$(get_setting streaming)
     local max_tool_output=$(get_setting max_tool_output)
     local send_hook=$(get_setting send_hook)
     local file_handling_mode_raw
@@ -642,6 +704,12 @@ handle_send_command() {
 	    --count)
 		count=true
 		;;
+            --streaming|--stream)
+                streaming=true
+                ;;
+            --no-streaming|--no-stream)
+                streaming=false
+                ;;
             --model)
                 shift
                 model="$1"
@@ -725,6 +793,15 @@ handle_send_command() {
         die "--count cannot be combined with --dry-run or --response-file."
     fi
 
+    case "$streaming" in
+        true|false) ;;
+        *) die "Invalid streaming setting '$streaming'. Expected true or false." ;;
+    esac
+    # Counting never performs a generation request, regardless of configuration or flags.
+    if [[ "$count" == true ]]; then
+        streaming=false
+    fi
+
     if [[ -n "$temperature" && "$temperature" != null ]]; then
 	# Validate temperature is numeric and between 0 and 1
         if ! [[ "$temperature" =~ ^[0-9]*\.?[0-9]+$ ]]; then
@@ -752,6 +829,10 @@ handle_send_command() {
     fi
     if [[ -s "$send_hook" ]] ; then
 	. "$send_hook"
+    fi
+    # Streaming is currently supported only by Responses API transports.
+    if [[ "$api_type" != *"_RESPONSES"* ]]; then
+        streaming=false
     fi
     # Check that API credentials are presented
     if [[ "$api_type" == "OPENAI_"* ]] ; then
@@ -975,7 +1056,7 @@ handle_send_command() {
         if [[ "$count" != true ]]; then
             trigger_event "pre-send-loop" "${iteration}" "${allowed_iterations_left}" "${messages_json}"
         fi
-	local count_data_file=""
+        local count_data_file=""
 	case "$api_type" in
 	    OPENAI_CHAT_COMPLETIONS)
 		local tmpmf="$(mktemp)"
@@ -983,6 +1064,7 @@ handle_send_command() {
 		printf '%s' "$messages_json_compl" > "$tmpmf"
 		jq -n \
 		   --arg model "$model" \
+		   --argjson streaming "$streaming" \
 		   --arg reasoning_effort "$reasoning_effort" \
 		   --arg reasoning_mode "$reasoning_mode" \
 		   --argjson temperature "$temperature" \
@@ -1000,6 +1082,7 @@ handle_send_command() {
 		printf '%s' "$messages_json_resp" > "$tmpmf"
 		jq -n \
 		   --arg model "$model" \
+                   --argjson streaming "$streaming" \
 		   --arg reasoning_effort "$reasoning_effort" \
 		   --arg reasoning_mode "$reasoning_mode" \
 		   --arg reasoning_summary "$reasoning_summary" \
@@ -1053,6 +1136,7 @@ handle_send_command() {
 	fi
 
 	local reply="" response="" errormsg=""
+        local streamed_text_printed=false
 	local usage_json='{"input":0,"cached":0,"output":0,"reasoning":0}'
 	local tools_call_json=""
 	local tool_results_json=""
@@ -1079,6 +1163,9 @@ handle_send_command() {
 	    else
 		curl_headers+=( -H "Authorization: Bearer $OPENAI_API_KEY" )
 	    fi
+            if [[ "$streaming" == true ]]; then
+                curl_headers+=(-H "Accept: text/event-stream")
+            fi
             curl_extra_headers curl_headers
 
 	    # before the completion request below. Count mode has no pause/cancel state.
@@ -1133,40 +1220,87 @@ handle_send_command() {
 		break
 	    fi
 
-	    # Call API chat completions endpoint
-	    # Binary mode is important for AWS but it does not hurt for other APIs
+            # Binary mode is important for AWS but does not hurt other APIs.
+            # Responses endpoints use SSE when streaming is enabled. Other APIs keep
+            # their existing request/response transport until their stream protocol is adapted.
             local curl_output_file="$(mktemp)"
+            local curl_stream_file=""
+            local parsed_response_file=""
             trap 'send_curl_signal_handler "${active_curl_pid:-}" INT' INT
             trap 'send_curl_signal_handler "${active_curl_pid:-}" TERM' TERM
-            curl -s \
-		 "${curl_headers[@]}" \
-		 --data-binary @"$tmp_payload" \
-		 "$url" > "$curl_output_file" &
-            active_curl_pid=$!
-            if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
-                kill -INT "$active_curl_pid" 2>/dev/null || true
+            if [[ "$streaming" == true ]]; then
+                local curl_fifo_dir="$(mktemp -d)"
+                local curl_fifo="$curl_fifo_dir/response.fifo"
+                curl_stream_file="$(mktemp)"
+                parsed_response_file="$(mktemp)"
+                mkfifo "$curl_fifo"
+                if [[ "$output_mode" == full && "$separator" == true ]]; then
+                    echo "--------------------------------------------------------------------------------"
+                    separator=false
+                fi
+                curl -N -s \
+                     "${curl_headers[@]}" \
+                     --data-binary @"$tmp_payload" \
+                     "$url" > "$curl_fifo" &
+                active_curl_pid=$!
+                if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
+                    kill -INT "$active_curl_pid" 2>/dev/null || true
+                fi
+                if send_read_responses_stream "$curl_fifo" "$curl_stream_file" "$parsed_response_file" "$([[ "$output_mode" == full ]] && echo true || echo false)"; then
+                    streamed_text_printed=true
+                fi
+                wait "$active_curl_pid" || true
+                active_curl_pid=""
+                rm -rf "$curl_fifo_dir"
+                if [[ "$streamed_text_printed" == true ]]; then
+                    printf '\n'
+                fi
+            else
+                curl -s \
+                     "${curl_headers[@]}" \
+                     --data-binary @"$tmp_payload" \
+                     "$url" > "$curl_output_file" &
+                active_curl_pid=$!
+                if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
+                    kill -INT "$active_curl_pid" 2>/dev/null || true
+                fi
+                wait "$active_curl_pid" || true
+                if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
+                    wait "$active_curl_pid" 2>/dev/null || true
+                fi
+                active_curl_pid=""
             fi
-            wait "$active_curl_pid" || true
-            if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
-                wait "$active_curl_pid" 2>/dev/null || true
-            fi
-            active_curl_pid=""
             trap 'send_session_lock_signal_handler "$session_lock" 130' INT
             trap 'send_session_lock_signal_handler "$session_lock" 143' TERM
             if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
-                rm -f "$curl_output_file" "$tmp_payload"
+                # Do not read a potentially partial or unavailable curl output after cancellation.
+                # Keep the raw stream file until HTTP logging has had a chance to copy it.
+                rm -f "$curl_output_file" "$parsed_response_file" "$tmp_payload"
                 response=""
                 errormsg="Send cancelled by user."
             else
-                response="$(read_file "$curl_output_file")"
-                rm -f "$curl_output_file"
+                if [[ "$streaming" == true ]]; then
+                    if [[ -s "$parsed_response_file" ]]; then
+                        response="$(read_file "$parsed_response_file")"
+                    else
+                        response="$(read_file "$curl_stream_file")"
+                    fi
+                else
+                    response="$(read_file "$curl_output_file")"
+                fi
+                rm -f "$curl_output_file" "$parsed_response_file"
             fi
 
             if [[ "$http_logging" == "true" && "$count" == false ]]; then
 		echo "${curl_headers[@]}" > "$log_dir/${timestamp}-${iteration}-response.log"
 		echo "$response" > "$log_dir/${timestamp}-${iteration}-response.json"
+                if [[ -n "$curl_stream_file" ]]; then
+                    cp "$curl_stream_file" "$log_dir/${timestamp}-${iteration}-response.stream"
+                    info "Response stream logged to $log_dir/${timestamp}-${iteration}-response.stream"
+                fi
 		info "Response logged to $log_dir/${timestamp}-${iteration}-response.json"
             fi
+            rm -f "$curl_stream_file"
 	    trigger_event "post-send-request" "${timestamp}-${iteration}" "$api_type" "$url" "$response"
 	fi
 	# Extract reply or error from response
@@ -1198,8 +1332,7 @@ handle_send_command() {
 		fi
 		if [[ -z "$errormsg" ]]; then
 		    reply=$(jq -r -f "$MAIA_CORE_LIB_DIR/send-openai-responses-reply.jq" <<<"$response")
-		    # We ignore status field since we do not handle streaming events
-		    # TODO: Consider to have one that select all to preserve order
+            # TODO: Consider to have one that select all to preserve order
 		    tools_call_json=$(jq -c -f "$MAIA_CORE_LIB_DIR/send-openai-responses-tool_calls.jq" <<<"$response")
 		    tool_results_json=$(jq -c -f "$MAIA_CORE_LIB_DIR/send-openai-responses-tool_results.jq" <<<"$response")
 		    reasoning=$(jq -c -f "$MAIA_CORE_LIB_DIR/send-openai-responses-reasoning.jq" <<<"$response")
@@ -1373,7 +1506,7 @@ handle_send_command() {
 	     ]'
 	fi
 
-	if [[ -n "$reply" ]] ; then
+	if [[ -n "$reply" && "$streamed_text_printed" != true ]] ; then
 	    if [[ -n "$tools_call_json" ]] ; then
 		if [[ "$output_mode" == "full" ]] ; then
 		    if [[ "$separator" == true ]] ; then

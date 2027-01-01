@@ -61,6 +61,13 @@ OPTIONS
 
   --count
     Count input tokens and exit. Cannot be combined with --dry-run or --response-file.
+    Streaming is always disabled in count mode.
+
+  --streaming, --stream
+    Enable response streaming for supported Responses APIs for this send.
+
+  --no-streaming, --no-stream
+    Disable response streaming for this send.
 
 EXAMPLES
 

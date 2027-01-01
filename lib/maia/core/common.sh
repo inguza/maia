@@ -42,6 +42,7 @@ declare -A DEFAULT_SETTINGS=(
     [max_output_tokens]=32000
     [max_input_tokens]=64000
     [token_accuracy]=auto
+    [streaming]=false
     # Model related parameters
     [temperature]=null
     [top_p]=null

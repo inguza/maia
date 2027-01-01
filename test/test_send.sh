@@ -255,12 +255,71 @@ for api in "${api_types_and_configs[@]}"; do
     $MAIA config unset send_hook
 done
 
-# Reset API type to default AUTODETECT
-$MAIA config unset api_type
+
+# Streaming configuration and per-send override behavior.
+$MAIA config api_type OPENAI_RESPONSES
+$MAIA config token_accuracy heuristic
+$MAIA config streaming true
 export OPENAI_API_KEY="mockedapikey"
 
-# Cleanup mock curl env, MAIA home, and output
-cleanup_mock_curl
+check_stream_request() {
+    local expected_stream="$1" response_file="$2"
+    shift 2
+    local request_file headers_file output_file
+    request_file="$(mktemp)"
+    headers_file="$(mktemp)"
+    output_file="$(mktemp)"
+    export CAPTURE_FILE="$request_file"
+    export CAPTURE_HEADERS_FILE="$headers_file"
+    export MOCK_CURL_RESPONSE_FILE="$response_file"
+
+    $MAIA history wipe >/dev/null
+    if ! $MAIA send --no-tools --no-instructions --no-files --no-tasks "$@" "Streaming behavior test" > "$output_file"; then
+        echo "Streaming behavior test failed: $*" >&2
+        cat "$output_file" >&2
+        return 1
+    fi
+
+    if [[ "$expected_stream" == true ]]; then
+        jq -e '.stream == true' "$request_file" >/dev/null
+        grep -Fq 'Accept: text/event-stream' "$headers_file"
+        grep -Fqx 'Streamed response.' "$output_file"
+    else
+        jq -e '.stream == false' "$request_file" >/dev/null
+        ! grep -Fq 'Accept: text/event-stream' "$headers_file"
+    fi
+
+    rm -f "$request_file" "$headers_file" "$output_file"
+}
+
+stream_fixture="$TEST_ROOT/send/responses/openai_responses_stream.sse"
+nonstream_fixture="${canned_responses[responses_success]}"
+
+# The configuration enables streaming by default.
+check_stream_request true "$stream_fixture" --output-mode full
+
+# Both positive aliases override a false setting.
+$MAIA config streaming false
+check_stream_request true "$stream_fixture" --streaming
+check_stream_request true "$stream_fixture" --stream
+
+# Both negative aliases override a true setting; the last flag wins.
+$MAIA config streaming true
+check_stream_request false "$nonstream_fixture" --no-streaming
+check_stream_request false "$nonstream_fixture" --no-stream
+check_stream_request false "$nonstream_fixture" --stream --no-stream
+check_stream_request true "$stream_fixture" --no-stream --stream
+
+# Count mode must not make a generation/streaming request, even when explicitly enabled.
+count_capture="$(mktemp)"
+count_headers="$(mktemp)"
+export CAPTURE_FILE="$count_capture"
+export CAPTURE_HEADERS_FILE="$count_headers"
+$MAIA send --count --stream --no-files --no-tools --no-instructions --no-tasks "Count this prompt" >/dev/null
+[[ ! -s "$count_capture" ]]
+rm -f "$count_capture" "$count_headers"
+
+unset CAPTURE_FILE CAPTURE_HEADERS_FILE MOCK_CURL_RESPONSE_FILE OPENAI_API_KEY
 cleanup_maia_home
 common_cleanup_output_dir
 
