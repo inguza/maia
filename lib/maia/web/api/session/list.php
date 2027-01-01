@@ -51,14 +51,18 @@ foreach ($sessions as $name) {
         : '';
     $historyPath = $sessionDirectory !== '' ? $sessionDirectory . DIRECTORY_SEPARATOR . 'history.json' : '';
     $metadataPath = $sessionDirectory !== '' ? $sessionDirectory . DIRECTORY_SEPARATOR . 'session.myl' : '';
-    $historyModified = $historyPath !== '' && is_file($historyPath) ? filemtime($historyPath) : false;
-    $metadataModified = $metadataPath !== '' && is_file($metadataPath) ? filemtime($metadataPath) : false;
-    // Both files are part of a valid session. Use the newer file timestamp as
-    // the session's modified time for sidebar sorting.
-    if ($historyModified === false || $metadataModified === false) {
-        continue;
+    $modifiedTimes = [];
+    foreach ([$historyPath, $metadataPath] as $path) {
+        if ($path !== '' && is_file($path)) {
+            $mtime = @filemtime($path);
+            if ($mtime !== false) {
+                $modifiedTimes[] = $mtime;
+            }
+        }
     }
-    $modified = max($historyModified, $metadataModified);
+    // A session may not have history yet. Keep it in the list and use the
+    // newest timestamp among whichever session files are currently available.
+    $modified = $modifiedTimes ? max($modifiedTimes) : null;
 
     $workspace = '';
     if ($readWorkspaceMetadata && $home !== null && $home !== '') {
@@ -71,7 +75,11 @@ foreach ($sessions as $name) {
     if ($readWorkspaceMetadata && $workspace !== '' && !maia_workspace_is_usable($workspace)) {
         continue;
     }
-    $items[] = ['name' => $name, 'workspace' => $workspace, 'modified' => $modified];
+    $item = ['name' => $name, 'workspace' => $workspace];
+    if ($modified !== null) {
+        $item['modified'] = $modified;
+    }
+    $items[] = $item;
 }
 $visibleNames = array_column($items, 'name');
 $preferred = $headerSelected !== ''
