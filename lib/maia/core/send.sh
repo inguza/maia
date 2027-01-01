@@ -571,58 +571,50 @@ send_finalize_cancelled_tools() {
     send_log_cancelled_tool_calls "$history_file" "$timestamp" "$assistant_id" "$calls_json" "${logged_ids[@]}"
 }
 
-send_process_responses_sse_event() {
-    local event_data="$1" parsed_response_file="$2" stream_live="$3"
-
-    [[ -n "$event_data" ]] || return 1
-    if ! jq -e . >/dev/null 2>&1 <<< "$event_data"; then
-        return 1
-    fi
-    local event_type=$(jq -r '.type // empty' <<< "$event_data")
-    case "$event_type" in
-        response.output_text.delta)
-            if [[ "$stream_live" == true ]] && jq -e '.delta | type == "string" and length > 0' >/dev/null 2>&1 <<< "$event_data"; then
-                jq -jr '.delta' <<< "$event_data"
-                return 0
-            fi
-            ;;
-        response.completed|response.incomplete|response.failed)
-            jq -c '.response // .' <<< "$event_data" > "$parsed_response_file"
-            ;;
-        error)
-            jq -c '.' <<< "$event_data" > "$parsed_response_file"
-            ;;
-    esac
-    return 1
-}
-
 send_read_responses_stream() {
     local fifo="$1" raw_stream_file="$2" parsed_response_file="$3" stream_live="$4"
-    local line event_data="" text_printed=false
+    local response_b64="" line text_printed=false
+    local -a pipeline_status
+
+    local jq_diagnostics_file="$(mktemp)"
     : > "$raw_stream_file"
     : > "$parsed_response_file"
 
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        line="${line%$'\r'}"
-        printf '%s\n' "$line" >> "$raw_stream_file"
-        if [[ -z "$line" ]]; then
-            if send_process_responses_sse_event "$event_data" "$parsed_response_file" "$stream_live"; then
-                text_printed=true
-            fi
-            event_data=""
-        elif [[ "$line" == data:* ]]; then
-            line="${line#data:}"
-            [[ "$line" == " "* ]] && line="${line# }"
-            if [[ -n "$event_data" ]]; then
-                event_data+=$'\n'
-            fi
-            event_data+="$line"
-        fi
-    done < "$fifo"
-    if send_process_responses_sse_event "$event_data" "$parsed_response_file" "$stream_live"; then
-        text_printed=true
+    # tee preserves the original byte stream for logging while jq incrementally
+    # assembles SSE frames and writes text deltas directly to the terminal.
+    if tee "$raw_stream_file" < "$fifo" | jq -nRj --unbuffered \
+        --argjson stream_live "$stream_live" \
+        -f "$MAIA_CORE_LIB_DIR/send-responses-sse-stream.jq" \
+        2> "$jq_diagnostics_file"; then
+        pipeline_status=("${PIPESTATUS[@]}")
+    else
+        pipeline_status=("${PIPESTATUS[@]}")
     fi
-    [[ "$text_printed" == true ]]
+
+    # For a normal case it is just these two cases that are emitted. In error cases
+    # there may be more but that information is discarded.
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        case "$line" in
+            *MAIA_RESPONSE:*)
+                response_b64="${line#*MAIA_RESPONSE:}"
+                response_b64="${response_b64%%\"*}"
+                ;;
+            *MAIA_TEXT_PRINTED:true*)
+                text_printed=true
+                ;;
+        esac
+    done < "$jq_diagnostics_file"
+    rm -f "$jq_diagnostics_file"
+
+    if [[ -n "$response_b64" ]]; then
+        if ! printf '%s' "$response_b64" | jq -Rr '@base64d' > "$parsed_response_file"; then
+            : > "$parsed_response_file"
+        fi
+    fi
+
+    # A nonzero jq status is reported via its diagnostics. The caller can then
+    # use the preserved raw stream as the response fallback, as before.
+    [[ "${pipeline_status[1]:-1}" == 0 && "$text_printed" == true ]]
 }
 
 handle_send_command() {
@@ -1225,14 +1217,14 @@ handle_send_command() {
             # their existing request/response transport until their stream protocol is adapted.
             local curl_output_file="$(mktemp)"
             local curl_stream_file=""
-            local parsed_response_file=""
             trap 'send_curl_signal_handler "${active_curl_pid:-}" INT' INT
             trap 'send_curl_signal_handler "${active_curl_pid:-}" TERM' TERM
             if [[ "$streaming" == true ]]; then
                 local curl_fifo_dir="$(mktemp -d)"
                 local curl_fifo="$curl_fifo_dir/response.fifo"
                 curl_stream_file="$(mktemp)"
-                parsed_response_file="$(mktemp)"
+                # In streaming mode curl_output_file holds the parsed final response,
+                # not curl's raw SSE output; curl_stream_file preserves the raw stream.
                 mkfifo "$curl_fifo"
                 if [[ "$output_mode" == full && "$separator" == true ]]; then
                     echo "--------------------------------------------------------------------------------"
@@ -1246,7 +1238,7 @@ handle_send_command() {
                 if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
                     kill -INT "$active_curl_pid" 2>/dev/null || true
                 fi
-                if send_read_responses_stream "$curl_fifo" "$curl_stream_file" "$parsed_response_file" "$([[ "$output_mode" == full ]] && echo true || echo false)"; then
+                if send_read_responses_stream "$curl_fifo" "$curl_stream_file" "$curl_output_file" "$([[ "$output_mode" == full ]] && echo true || echo false)"; then
                     streamed_text_printed=true
                 fi
                 wait "$active_curl_pid" || true
@@ -1275,20 +1267,14 @@ handle_send_command() {
             if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
                 # Do not read a potentially partial or unavailable curl output after cancellation.
                 # Keep the raw stream file until HTTP logging has had a chance to copy it.
-                rm -f "$curl_output_file" "$parsed_response_file" "$tmp_payload"
+                rm -f "$curl_output_file" "$tmp_payload"
                 response=""
                 errormsg="Send cancelled by user."
             else
-                if [[ "$streaming" == true ]]; then
-                    if [[ -s "$parsed_response_file" ]]; then
-                        response="$(read_file "$parsed_response_file")"
-                    else
-                        response="$(read_file "$curl_stream_file")"
-                    fi
-                else
-                    response="$(read_file "$curl_output_file")"
-                fi
-                rm -f "$curl_output_file" "$parsed_response_file"
+                # In streaming mode curl_output_file contains the parsed final
+                # response rather than the raw SSE bytes written by curl.
+                response="$(read_file "$curl_output_file")"
+                rm -f "$curl_output_file"
             fi
 
             if [[ "$http_logging" == "true" && "$count" == false ]]; then
