@@ -572,8 +572,8 @@ send_finalize_cancelled_tools() {
 }
 
 send_read_responses_stream() {
-    local fifo="$1" raw_stream_file="$2" parsed_response_file="$3" stream_live="$4"
-    local response_b64="" line text_printed=false
+    local fifo="$1" raw_stream_file="$2" parsed_response_file="$3" stream_live="$4" separator="$5"
+    local response_b64="" line text_printed=false separator_printed=false
     local -a pipeline_status
 
     local jq_diagnostics_file="$(mktemp)"
@@ -581,9 +581,11 @@ send_read_responses_stream() {
     : > "$parsed_response_file"
 
     # tee preserves the original byte stream for logging while jq incrementally
-    # assembles SSE frames and writes text deltas directly to the terminal.
+    # assembles SSE frames and writes text deltas directly to the terminal. jq
+    # emits the separator only if it sees the first text delta.
     if tee "$raw_stream_file" < "$fifo" | jq -nRj --unbuffered \
         --argjson stream_live "$stream_live" \
+        --argjson separator "$separator" \
         -f "$MAIA_CORE_LIB_DIR/send-responses-sse-stream.jq" \
         2> "$jq_diagnostics_file"; then
         pipeline_status=("${PIPESTATUS[@]}")
@@ -602,6 +604,9 @@ send_read_responses_stream() {
             *MAIA_TEXT_PRINTED:true*)
                 text_printed=true
                 ;;
+            *MAIA_SEPARATOR_PRINTED:true*)
+                separator_printed=true
+                ;;
         esac
     done < "$jq_diagnostics_file"
     rm -f "$jq_diagnostics_file"
@@ -614,7 +619,12 @@ send_read_responses_stream() {
 
     # A nonzero jq status is reported via its diagnostics. The caller can then
     # use the preserved raw stream as the response fallback, as before.
-    [[ "${pipeline_status[1]:-1}" == 0 && "$text_printed" == true ]]
+    [[ "${pipeline_status[1]:-1}" == 0 ]] || return 1
+    [[ "$text_printed" == true ]] || return 1
+    if [[ "$separator_printed" == true ]]; then
+        return 2
+    fi
+    return 0
 }
 
 handle_send_command() {
@@ -1226,10 +1236,6 @@ handle_send_command() {
                 # In streaming mode curl_output_file holds the parsed final response,
                 # not curl's raw SSE output; curl_stream_file preserves the raw stream.
                 mkfifo "$curl_fifo"
-                if [[ "$output_mode" == full && "$separator" == true ]]; then
-                    echo "--------------------------------------------------------------------------------"
-                    separator=false
-                fi
                 curl -N -s \
                      "${curl_headers[@]}" \
                      --data-binary @"$tmp_payload" \
@@ -1238,8 +1244,20 @@ handle_send_command() {
                 if [[ "$MAIA_SEND_INTERRUPTED" == true ]]; then
                     kill -INT "$active_curl_pid" 2>/dev/null || true
                 fi
-                if send_read_responses_stream "$curl_fifo" "$curl_stream_file" "$curl_output_file" "$([[ "$output_mode" == full ]] && echo true || echo false)"; then
+                local stream_read_status=0
+                if send_read_responses_stream \
+                    "$curl_fifo" "$curl_stream_file" "$curl_output_file" \
+                    "$([[ "$output_mode" == full ]] && echo true || echo false)" \
+                    "$([[ "$output_mode" == full && "$separator" == true ]] && echo true || echo false)"; then
+                    stream_read_status=0
+                else
+                    stream_read_status=$?
+                fi
+                if [[ "$stream_read_status" == 0 || "$stream_read_status" == 2 ]]; then
                     streamed_text_printed=true
+                fi
+                if [[ "$stream_read_status" == 2 ]]; then
+                    separator=false
                 fi
                 wait "$active_curl_pid" || true
                 active_curl_pid=""
