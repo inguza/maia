@@ -31,6 +31,7 @@ change_state_change_common() {
 		exclusive_json_modify "$history_file" \
 				      --arg source "$source" \
 				      --arg prune_id "$prune_id" \
+				      --arg event "$event" \
 				      -f "$MAIA_HOOKS_LIB_DIR/prune-proposed-change-content.jq"
 	    fi
 	fi
