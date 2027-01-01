@@ -111,7 +111,8 @@ Tool definitions:
               "arguments"
             ],
             "additionalProperties": false
-          }
+          },
+          "minItems": 2
         }
       },
       "required": [

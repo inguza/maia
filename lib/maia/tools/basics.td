@@ -24,7 +24,7 @@
             },
             "required": [ "name", "arguments" ]
           },
-	  "additionalProperties": false
+	  "minItems": 2
         }
       },
       "required": [ "pipeline" ],
@@ -56,7 +56,8 @@
             },
             "required": [ "name", "arguments" ],
             "additionalProperties": false
-          }
+          },
+	  "minItems": 2	  
         }
       },
       "required": [ "sequence" ],
