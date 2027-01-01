@@ -11,7 +11,7 @@
 * `tool_loop_prevent` — Tools for which repeated tool-loop execution is prevented.
 * `max_tool_calls` — The maximum number of total calls to built-in tools that can be processed in a response. Only for OpenAI Responses API.
 * `send_hook` — Optional hook executed when preparing or sending a request. This can be used, for example, to read the API credentials.
-* `streaming` — Use streaming or not. Default false.
+* `streaming` — Use streaming or not. Default true.
 
 ### API parameters
 
